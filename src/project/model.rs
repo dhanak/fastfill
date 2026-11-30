@@ -121,6 +121,19 @@ impl Default for CropQuad {
 }
 
 impl CropQuad {
+    /// A nonempty rectangle with corners in normal image order.
+    #[must_use]
+    #[allow(clippy::float_cmp, reason = "Require actual rectangular edges")]
+    pub fn is_axis_aligned(self) -> bool {
+        let [tl, tr, br, bl] = self.points();
+        tl.x < tr.x
+            && tl.y < bl.y
+            && tl.x == bl.x
+            && tr.x == br.x
+            && tl.y == tr.y
+            && bl.y == br.y
+    }
+
     /// Top left, top right, bottom right, bottom left, in stored order.
     #[must_use]
     pub fn points(self) -> [NormalizedPoint; 4] {

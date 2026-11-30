@@ -78,7 +78,7 @@ fn screen(state: &FastFill, available: iced::Size) -> Element<'_, Message> {
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center),
-        status(draft, ready, state.modifiers.square, framing),
+        status(draft, ready, state),
         body,
     ]
     .spacing(12)
@@ -194,8 +194,15 @@ fn image_canvas(state: &FastFill) -> Element<'_, Message> {
         page.metadata.source_pixel_width as f32,
         page.metadata.source_pixel_height as f32,
     );
+    let turns = draft.settings.rotation_quarter_turns.rem_euclid(4);
     let image = match draft.viewer.mode {
-        Mode::Frame => draft.original.as_ref().map(|original| &original.handle),
+        Mode::Frame if turns == 0 => {
+            draft.original.as_ref().map(|original| &original.handle)
+        }
+        Mode::Frame => draft.ready.as_ref().and_then(|preview| {
+            (preview.settings.rotation_quarter_turns.rem_euclid(4) == turns)
+                .then_some(&preview.frame)
+        }),
         Mode::Preview => draft.ready.as_ref().map(|preview| {
             if draft.viewer.comparing {
                 &preview.comparison
@@ -231,7 +238,9 @@ fn image_canvas(state: &FastFill) -> Element<'_, Message> {
         background: false,
         mode: draft.viewer.mode,
         view: draft.viewer.current(),
-        rotation: draft.settings.rotation_quarter_turns,
+        rotation: turns,
+        rectangular: page.metadata.source_pdf.is_some()
+            && draft.settings.crop.is_axis_aligned(),
     };
     iced::widget::stack![
         Space::new().width(Fill).height(Fill),
@@ -249,12 +258,12 @@ fn image_canvas(state: &FastFill) -> Element<'_, Message> {
     .into()
 }
 
-fn status(
-    draft: &Draft,
+fn status<'a>(
+    draft: &'a Draft,
     ready: bool,
-    snap: bool,
-    framing: bool,
-) -> Element<'_, Message> {
+    state: &FastFill,
+) -> Element<'a, Message> {
+    let framing = state.page_editor.is_framing();
     if let Some(error) = &draft.error {
         container(text(error))
             .padding(8)
@@ -280,8 +289,12 @@ fn status(
                 .is_some_and(|original| original.corners.is_err())
             {
                 "Corner hints unavailable; manual dragging still works."
-            } else if snap {
+            } else if state.modifiers.square {
                 "Ctrl: snap to nearby corners. Release Ctrl for free dragging."
+            } else if state.pages.current().metadata.source_pdf.is_some()
+                && draft.settings.crop.is_axis_aligned()
+            {
+                "Drag a corner to crop the PDF. Hold Ctrl to snap."
             } else {
                 "Drag freely; hold Ctrl to snap. Accept applies all changes."
             }

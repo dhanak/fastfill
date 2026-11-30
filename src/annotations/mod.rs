@@ -30,6 +30,8 @@ pub use text::{
 };
 pub const MAXIMUM_ANNOTATIONS_PER_PAGE: usize = 10_000;
 pub const MAXIMUM_INK_POINTS: usize = 100_000;
+pub(crate) const MINIMUM_STORED_STROKE_WIDTH: f32 = 0.25;
+pub(crate) const MAXIMUM_STORED_STROKE_WIDTH: f32 = 40.0;
 pub use tool::Tool;
 use tool::{CreationKind, ToolStyles};
 

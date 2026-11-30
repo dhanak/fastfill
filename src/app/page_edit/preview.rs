@@ -7,6 +7,7 @@ use fastfill::correction::{
 use fastfill::document_detection::{DocumentDetection, detect_document};
 use fastfill::form_snap::CornerFeatures;
 use fastfill::image_input::decode_image;
+use fastfill::project::CropQuad;
 use iced::Task;
 use iced::widget::image::Handle;
 use image::RgbaImage;
@@ -32,6 +33,7 @@ pub(super) enum Input {
 pub(crate) struct Preview {
     pub(super) settings: PageCorrection,
     pub(super) original: Arc<Original>,
+    pub(super) frame: Handle,
     pub(super) handle: Handle,
     pub(super) comparison: Handle,
     pub(super) notice: Option<String>,
@@ -93,40 +95,67 @@ pub(super) fn build(
         }
     };
     let notice = framing.then(|| reframe(&original, &mut settings));
-    let handle = if settings == PageCorrection::default() {
-        original.handle.clone()
-    } else {
-        let pixels = correct_image(&original.pixels, settings)
-            .map_err(|error| error.to_string())?;
-        Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
-    };
+    let handle = corrected_handle(&original, settings)?;
     let geometry = PageCorrection {
         crop: settings.crop,
         rotation_quarter_turns: settings.rotation_quarter_turns,
         ..PageCorrection::default()
     };
-    let comparison = if geometry == PageCorrection::default() {
-        original.handle.clone()
-    } else if settings == geometry {
+    let comparison = if settings == geometry {
         handle.clone()
-    } else if let Some(cached) = previous.filter(|cached| {
+    } else if let Some(cached) = previous.as_ref().filter(|cached| {
         cached.settings.crop == geometry.crop
             && cached.settings.rotation_quarter_turns
                 == geometry.rotation_quarter_turns
     }) {
         cached.comparison.clone()
     } else {
-        let pixels = correct_image(&original.pixels, geometry)
-            .map_err(|error| error.to_string())?;
-        Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
+        corrected_handle(&original, geometry)?
+    };
+    // Rotating the canvas image rotates GPU atlas tiles independently.
+    // Rotate the full raster before the renderer splits it into tiles.
+    let turns = settings.rotation_quarter_turns.rem_euclid(4);
+    let frame = if turns == 0 {
+        original.handle.clone()
+    } else if geometry.crop == CropQuad::default() {
+        comparison.clone()
+    } else if let Some(cached) = previous.filter(|cached| {
+        cached.settings.rotation_quarter_turns.rem_euclid(4) == turns
+    }) {
+        cached.frame.clone()
+    } else {
+        corrected_handle(
+            &original,
+            PageCorrection {
+                rotation_quarter_turns: turns,
+                ..PageCorrection::default()
+            },
+        )?
     };
     Ok(Arc::new(Preview {
         settings,
         original,
+        frame,
         handle,
         comparison,
         notice,
     }))
+}
+
+fn corrected_handle(
+    original: &Original,
+    settings: PageCorrection,
+) -> Result<Handle, String> {
+    if settings == PageCorrection::default() {
+        return Ok(original.handle.clone());
+    }
+    let pixels = correct_image(&original.pixels, settings)
+        .map_err(|error| error.to_string())?;
+    Ok(Handle::from_rgba(
+        pixels.width(),
+        pixels.height(),
+        pixels.into_raw(),
+    ))
 }
 
 fn reframe(original: &Original, settings: &mut PageCorrection) -> String {

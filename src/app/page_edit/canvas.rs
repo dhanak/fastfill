@@ -1,16 +1,14 @@
 //! Original-image corner handles; mouse/touch input stays local to this view.
 
 use super::viewer::{self, Mode, ViewState};
-use super::{Event, Message};
+use super::{Event, Message, drag_corner};
 use fastfill::annotations::Pointer;
 use fastfill::form_snap::CornerFeatures;
 use fastfill::geometry::{Point as GeoPoint, Rect, Size};
 use fastfill::interaction::{TouchEvent, TouchNavigation};
 use fastfill::project::{CropQuad, NormalizedPoint};
 use iced::widget::{canvas, image::Handle};
-use iced::{
-    Color, Point, Rectangle, Renderer, Theme, Vector, keyboard, mouse, touch,
-};
+use iced::{Color, Point, Rectangle, Renderer, Theme, keyboard, mouse, touch};
 
 #[derive(Clone, Copy)]
 pub(super) struct CropCanvas<'a> {
@@ -24,6 +22,7 @@ pub(super) struct CropCanvas<'a> {
     pub(super) mode: Mode,
     pub(super) view: ViewState,
     pub(super) rotation: i32,
+    pub(super) rectangular: bool,
 }
 
 #[derive(Default)]
@@ -67,15 +66,6 @@ fn touch_sample(event: &touch::Event) -> (Pointer, Point, TouchPhase) {
         }
     };
     (Pointer::Touch(id.0), position, phase)
-}
-
-fn corners(crop: CropQuad) -> [NormalizedPoint; 4] {
-    [
-        crop.top_left,
-        crop.top_right,
-        crop.bottom_right,
-        crop.bottom_left,
-    ]
 }
 
 impl CropCanvas<'_> {
@@ -175,16 +165,14 @@ impl CropCanvas<'_> {
         let Some(target) = features.find_corner(raw, radius) else {
             return raw;
         };
-        let mut points = corners(self.crop);
-        points[index] = target;
-        let crop = CropQuad {
-            top_left: points[0],
-            top_right: points[1],
-            bottom_right: points[2],
-            bottom_left: points[3],
-        };
         // A nearby hint must not turn a valid manual drag into a crossed crop.
-        if crop.is_valid() { target } else { raw }
+        if drag_corner(self.crop, index, target, self.rectangular)
+            .is_some_and(CropQuad::is_valid)
+        {
+            target
+        } else {
+            raw
+        }
     }
 
     fn rect(&self, bounds: Rectangle) -> Option<fastfill::geometry::Rect> {
@@ -213,7 +201,8 @@ impl CropCanvas<'_> {
         radius: f32,
     ) -> Option<usize> {
         let rect = self.rect(bounds)?;
-        corners(self.crop)
+        self.crop
+            .points()
             .iter()
             .enumerate()
             .filter_map(|(index, corner)| {
@@ -275,7 +264,7 @@ impl CropCanvas<'_> {
                 && self.mode == Mode::Frame
                 && let Some(index) = self.hit(bounds, position, 28.0)
             {
-                let original = corners(self.crop)[index];
+                let original = self.crop.points()[index];
                 state.drag = Some(Drag {
                     pointer,
                     index,
@@ -331,7 +320,7 @@ impl CropCanvas<'_> {
                     && self.mode == Mode::Frame
                     && let Some(index) = self.hit(bounds, position, 12.0)
                 {
-                    let original = corners(self.crop)[index];
+                    let original = self.crop.points()[index];
                     state.drag = Some(Drag {
                         pointer: Pointer::Mouse,
                         index,
@@ -476,46 +465,19 @@ impl canvas::Program<Message> for CropCanvas<'_> {
             if let Some(image) = self.image
                 && let Some(rect) = self.rect(bounds)
             {
-                let turns = if self.mode == Mode::Frame {
-                    self.rotation.rem_euclid(4)
-                } else {
-                    0
-                };
-                if turns == 0 {
-                    frame.draw_image(
-                        Rectangle::new(
-                            Point::new(rect.x, rect.y),
-                            iced::Size::new(rect.width, rect.height),
-                        ),
-                        image,
-                    );
-                } else {
-                    let center = rect.center();
-                    let (width, height) = if turns % 2 == 0 {
-                        (rect.width, rect.height)
-                    } else {
-                        (rect.height, rect.width)
-                    };
-                    frame.with_save(|frame| {
-                        frame.translate(Vector::new(center.x, center.y));
-                        #[allow(clippy::cast_precision_loss)]
-                        frame
-                            .rotate(std::f32::consts::FRAC_PI_2 * turns as f32);
-                        frame.draw_image(
-                            Rectangle::new(
-                                Point::new(-width / 2.0, -height / 2.0),
-                                iced::Size::new(width, height),
-                            ),
-                            image,
-                        );
-                    });
-                }
+                frame.draw_image(
+                    Rectangle::new(
+                        Point::new(rect.x, rect.y),
+                        iced::Size::new(rect.width, rect.height),
+                    ),
+                    image,
+                );
             }
         } else if self.mode == Mode::Frame
             && self.image.is_some()
             && let Some(rect) = self.rect(bounds)
         {
-            let points = corners(self.crop).map(|p| {
+            let points = self.crop.points().map(|p| {
                 let p = self.display_point(p);
                 Point::new(
                     rect.x + p.x * rect.width,

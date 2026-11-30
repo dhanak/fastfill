@@ -85,12 +85,17 @@ fn empty_page_changes_still_have_history_but_invalid_or_pending_edits_do_not() {
 fn scaling_is_independent_for_shapes_and_keeps_text_proportions_and_strokes() {
     let state = annotated();
     let staged = state
-        .prepare_mapped_page_change(Size::new(1200.0, 2000.0), |point| {
-            Some((
-                Point::new(point.x * 1.25, point.y * 0.75),
-                Size::new(1.5, 0.8),
-            ))
-        })
+        .prepare_mapped_page_change(
+            Size::new(1200.0, 2000.0),
+            0,
+            1.0,
+            |point| {
+                Some((
+                    Point::new(point.x * 1.25, point.y * 0.75),
+                    Size::new(1.5, 0.8),
+                ))
+            },
+        )
         .unwrap();
     let shape = &staged.annotations().shapes().next().unwrap().clone();
     let bounds = shape.bounds();
@@ -121,7 +126,7 @@ fn invalid_mapping_or_out_of_range_text_size_cannot_change_the_original() {
     ] {
         assert!(
             state
-                .prepare_mapped_page_change(page, |p| Some((p, scale)))
+                .prepare_mapped_page_change(page, 0, 1.0, |p| Some((p, scale)))
                 .is_none()
         );
         assert_eq!(state.revision(), revision);

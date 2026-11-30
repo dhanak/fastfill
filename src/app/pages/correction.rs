@@ -82,17 +82,17 @@ impl EditorPage {
         correction: PageCorrection,
         display: Handle,
     ) -> Result<usize, String> {
-        if PageCorrection::from(&self.metadata) == correction {
+        let old_correction = PageCorrection::from(&self.metadata);
+        if old_correction == correction {
             return Ok(0);
         }
-        let (width, height) = corrected_dimensions(
-            u32::try_from(self.metadata.source_pixel_width)
-                .map_err(|error| error.to_string())?,
-            u32::try_from(self.metadata.source_pixel_height)
-                .map_err(|error| error.to_string())?,
-            correction,
-        )
-        .map_err(|error| error.to_string())?;
+        let source_width = u32::try_from(self.metadata.source_pixel_width)
+            .map_err(|error| error.to_string())?;
+        let source_height = u32::try_from(self.metadata.source_pixel_height)
+            .map_err(|error| error.to_string())?;
+        let (width, height) =
+            corrected_dimensions(source_width, source_height, correction)
+                .map_err(|error| error.to_string())?;
         if !matches!(&display, Handle::Rgba { width: w, height: h, .. }
             if (*w, *h) == (width, height))
         {
@@ -102,17 +102,33 @@ impl EditorPage {
         let pixels = Size::new(width as f32, height as f32);
         let size = Size::new(612.0, 612.0 * pixels.height / pixels.width);
         let mapping = PageMapping::new(
-            u32::try_from(self.metadata.source_pixel_width)
-                .map_err(|error| error.to_string())?,
-            u32::try_from(self.metadata.source_pixel_height)
-                .map_err(|error| error.to_string())?,
-            PageCorrection::from(&self.metadata),
+            source_width,
+            source_height,
+            old_correction,
             correction,
         )
         .map_err(|error| error.to_string())?;
+        let pdf = self.metadata.source_pdf.is_some();
+        let (turns, stroke_scale) = if pdf {
+            let (old_width, _) = corrected_dimensions(
+                source_width,
+                source_height,
+                old_correction,
+            )
+            .map_err(|error| error.to_string())?;
+            // Both editor pages are 612 units wide. The PDF span covered by
+            // those units changes with a crop or a quarter turn.
+            #[allow(clippy::cast_precision_loss)]
+            let scale = old_width as f32 / pixels.width;
+            let turns = correction.rotation_quarter_turns.rem_euclid(4)
+                - old_correction.rotation_quarter_turns.rem_euclid(4);
+            (turns, scale)
+        } else {
+            (0, 1.0)
+        };
         let staged = self
             .annotations
-            .prepare_mapped_page_change(size, |center| {
+            .prepare_mapped_page_change(size, turns, stroke_scale, |center| {
                 mapping.placement(center)
             })
             .ok_or(concat!(
@@ -137,7 +153,6 @@ impl EditorPage {
             .commit_page_change(staged, context)
             .ok_or("Page edit is stale; current page kept.")?;
         self.versions.entry(old_context).or_insert(old);
-        let pdf = metadata.source_pdf.is_some();
         let (stored, preview) = if pdf {
             (None, Some(display))
         } else {

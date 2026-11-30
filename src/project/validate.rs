@@ -5,7 +5,8 @@ use super::model::{
 };
 use crate::annotations::{
     LineKind, MAXIMUM_ANNOTATIONS_PER_PAGE, MAXIMUM_INK_POINTS,
-    MAXIMUM_TEXT_LENGTH, linear_bounds,
+    MAXIMUM_STORED_STROKE_WIDTH, MAXIMUM_TEXT_LENGTH,
+    MINIMUM_STORED_STROKE_WIDTH, linear_bounds,
 };
 use crate::correction::{PageCorrection, corrected_dimensions};
 use crate::geometry::{Point, Size};
@@ -136,7 +137,9 @@ fn validate_annotation(
     page: &ProjectPage,
 ) -> Result<(), ProjectLoadError> {
     let (_, stroke_width, transform) = annotation.common();
-    if !stroke_width.is_finite() || !(0.25..=40.0).contains(&stroke_width) {
+    if !(MINIMUM_STORED_STROKE_WIDTH..=MAXIMUM_STORED_STROKE_WIDTH)
+        .contains(&stroke_width)
+    {
         return invalid("Annotation stroke width is invalid.");
     }
     validate_transform(transform)?;

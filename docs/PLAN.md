@@ -21,6 +21,7 @@ repository transition. Earlier implementation history remains in Git.
   front/rear camera selection, resolution, framing and mirroring confirmed.
 - [x] SP6 sidebar touch taps, annotation gestures and native icon/signature
   fixes.
+- [x] SP6 project save, reopen and PDF export.
 - [x] Browser archives tested at site root and subpaths, desktop and mobile.
 
 ## Primary project transition
@@ -44,8 +45,6 @@ repository transition. Earlier implementation history remains in Git.
 
 - [x] Improve flattened PDF compression losslessly, with grayscale/color and
   rendering regressions plus an opt-in real-document size probe.
-- [ ] Check output size and quality on the reported 553 KB PDF. The original
-  file has not been supplied; existing reference forms were measured.
 - [x] Await browser repainting between PDF import/export stages and recheck
   cancellation after waiting. Include export rendering/compression progress,
   async-boundary regressions and a hidden-tab timer fallback.
@@ -71,15 +70,23 @@ repository transition. Earlier implementation history remains in Git.
   small rail thumbnails, and save PDF-backed pages without preview PNGs. Raise
   the project cap to 100 pages with the 20-image-page and raster budgets still
   in place for image-backed pages. A native probe of `test-3.pdf` used about
-  12.5 MB for the nine thumbnails and the active page's pixel buffers.
+  12.5 MB for the nine thumbnails and the active page's pixel buffers. The user
+  accepted the preview slice.
+- [x] Preserve PDF content through axis-aligned crops and quarter-turn
+  rotations. Verify physical dimensions and annotation alignment for all four
+  orientations.
+- [x] Keep PDF crops rectangular during manual corner drags from a rectangular
+  frame. Draw rotated frame previews from pre-rotated pixels, and rotate PDF
+  annotations with the page. Preserve stroke width relative to the PDF content
+  through crop and rotation. User accepted the crop, annotation rotation and
+  stroke-width behavior.
 - [ ] Check preview switching, save/reopen and flattened fallback from a larger,
   mixed project in desktop and WASM builds.
-- [ ] Preserve simple crop and rotation edits where compatible with page content
-  retention.
+- [x] User confirmed that a cropped and rotated PDF exports with selectable
+  text, correct physical page dimensions and aligned annotations.
 
 ## Remaining hardware validation
 
-- [ ] SP6 save/export, reopen and inspect the saved/exported output (7A).
 - [ ] SP6 touch and Surface Pen at 150% and 200% display scaling.
 - [ ] Physical system sleep/resume and camera-permission denial calibration. An
   open preview must stay paused until Resume and require fresh frames.
@@ -108,7 +115,8 @@ visible lag returns.
   width. Unmapped font families and affine scaling/shear are rejected
   explicitly.
 - Flattened PDF pages use the current 612-point-width convention. Preserved PDF
-  pages retain their original visible physical size.
+  pages keep their original physical scale through crop and rotation. Cropped
+  content can remain in preserved PDFs.
 - Canvas editing requires a pointing device; screen-reader support is limited.
 
 Do not close hardware checkpoints based only on software tests. Record manual

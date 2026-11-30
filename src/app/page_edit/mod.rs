@@ -191,6 +191,7 @@ fn edit(state: &mut FastFill, event: &Event) -> Task<Message> {
         draft.viewer.update(event);
         return Task::none();
     }
+    let metadata = &state.pages.current().metadata;
     let mut settings = draft.settings;
     match event {
         Event::FullFrame => settings.crop = CropQuad::default(),
@@ -204,20 +205,17 @@ fn edit(state: &mut FastFill, event: &Event) -> Task<Message> {
         Event::Brightness(value) => settings.brightness = *value,
         Event::Contrast(value) => settings.filter.contrast = *value,
         Event::Corner(index, point) => {
-            let corners = [
-                &mut settings.crop.top_left,
-                &mut settings.crop.top_right,
-                &mut settings.crop.bottom_right,
-                &mut settings.crop.bottom_left,
-            ];
-            let Some(corner) = corners.into_iter().nth(*index) else {
+            let rectangular = metadata.source_pdf.is_some()
+                && settings.crop.is_axis_aligned();
+            let Some(crop) =
+                drag_corner(settings.crop, *index, *point, rectangular)
+            else {
                 return Task::none();
             };
-            *corner = *point;
+            settings.crop = crop;
         }
         _ => return Task::none(),
     }
-    let metadata = &state.pages.current().metadata;
     let valid = corrected_dimensions(
         u32::try_from(metadata.source_pixel_width).unwrap_or(0),
         u32::try_from(metadata.source_pixel_height).unwrap_or(0),
@@ -253,6 +251,30 @@ fn edit(state: &mut FastFill, event: &Event) -> Task<Message> {
     // over a framing request that started before the manual action.
     draft.revision = draft.revision.wrapping_add(1);
     schedule(state)
+}
+
+fn drag_corner(
+    crop: CropQuad,
+    index: usize,
+    point: NormalizedPoint,
+    rectangular: bool,
+) -> Option<CropQuad> {
+    let mut points = crop.points();
+    *points.get_mut(index)? = point;
+    if rectangular {
+        // Move the adjacent corners along the two edges meeting this corner.
+        points[3 - index].x = point.x;
+        points[index ^ 1].y = point.y;
+    }
+    let [top_left, top_right, bottom_right, bottom_left] = points;
+    let crop = CropQuad {
+        top_left,
+        top_right,
+        bottom_right,
+        bottom_left,
+    };
+    // Crossing either edge would change the winding or flip the crop.
+    (!rectangular || crop.is_axis_aligned()).then_some(crop)
 }
 
 fn auto_frame(state: &mut FastFill) -> Task<Message> {

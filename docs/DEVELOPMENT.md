@@ -175,10 +175,11 @@ generator uses `uv` script metadata; it needs no workspace virtual environment.
 
 Default PDF export uses Hayro's matching writer to copy supported PDF pages as
 form objects, batching pages by source so they share fonts and images. Output
-uses the source page's visible dimensions. FastFill draws annotations with the
-shared software canvas and exports them as a lossless image with a soft mask.
-Page corrections and unsupported PDF features render the original source on
-demand for the flattened path, independently of the canvas preview.
+clips axis-aligned crops and applies quarter-turn rotations at the source's
+physical scale. FastFill draws annotations with the shared software canvas and
+exports them as a lossless image with a soft mask. Perspective corrections,
+filters and unsupported PDF features render the original source on demand for
+the flattened path, independently of the canvas preview.
 
 Flattened export compares JPEG quality 95 with lossless PNG image streams and
 keeps the smaller encoding per page. The lossless command flattens every page

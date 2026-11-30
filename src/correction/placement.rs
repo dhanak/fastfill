@@ -1,4 +1,4 @@
-//! Re-anchor through the source image without rotating/skewing annotations.
+//! Map annotation centers and scale through the source image.
 
 use super::perspective::Projection;
 use super::{CorrectionError, PageCorrection, corrected_dimensions};

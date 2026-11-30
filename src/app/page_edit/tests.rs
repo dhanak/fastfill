@@ -131,9 +131,16 @@ fn frame_rotation_draws_the_original_in_correct_quadrants() {
             (false, false) => [255, 255, 0, 255],
         })
     });
-    let handle = Handle::from_rgba(20, 20, pixels.into_raw());
+    let preview = preview::build(
+        Input::Image(Handle::from_rgba(20, 20, pixels.into_raw())),
+        PageCorrection {
+            rotation_quarter_turns: 1,
+            ..PageCorrection::default()
+        },
+    )
+    .unwrap();
     let image = iced::widget::canvas(CropCanvas {
-        image: Some(&handle),
+        image: Some(&preview.frame),
         source_size: Size::new(20.0, 20.0),
         crop: CropQuad::default(),
         corners: None,
@@ -143,6 +150,7 @@ fn frame_rotation_draws_the_original_in_correct_quadrants() {
         mode: viewer::Mode::Frame,
         view: viewer::ViewState::default(),
         rotation: 1,
+        rectangular: false,
     })
     .width(iced::Fill)
     .height(iced::Fill);
@@ -162,6 +170,98 @@ fn frame_rotation_draws_the_original_in_correct_quadrants() {
     assert_eq!(color(150, 50), &[255, 0, 0]);
     assert_eq!(color(50, 150), &[255, 255, 0]);
     assert_eq!(color(150, 150), &[0, 255, 0]);
+}
+
+#[test]
+fn pdf_crop_and_rotation_preserve_annotation_orientation_and_weight() {
+    use fastfill::annotations::AnnotationGeometry;
+
+    let source = Arc::new(
+        include_bytes!("../../../docs/samples/fastfill-camera-sample-form.pdf")
+            .to_vec(),
+    );
+    let saved = fastfill::pdf_import::open_pdf(source.clone()).unwrap();
+    let (width, height) = saved.pages()[0].render_dimensions();
+    let dimensions = fastfill::pdf_import::raster_size(width, height).unwrap();
+    let mut state = FastFill::default();
+    assert!(state.pages.import_pdf(
+        &[super::super::pdf::PreparedPage {
+            dimensions,
+            thumbnail: Handle::from_rgba(1, 1, vec![255; 4]),
+        }],
+        &source,
+    ));
+    let _ = super::super::pdf_preview::schedule(&mut state);
+    super::super::pdf_preview::resolve_pending(&mut state);
+    let page = state.pages.current().size;
+    let annotations = state.annotations_mut();
+    for tool in [Tool::Rectangle, Tool::Arrow, Tool::Pen] {
+        annotations.set_tool(tool);
+        annotations.begin(Pointer::Mouse, PagePoint::new(200.0, 300.0), page);
+        let end_y = if tool == Tool::Arrow { 300.0 } else { 360.0 };
+        let end = PagePoint::new(300.0, end_y);
+        assert!(annotations.finish(Pointer::Mouse, end, false));
+    }
+    annotations.set_tool(Tool::Text);
+    annotations.begin_text(PagePoint::new(200.0, 320.0), page, 1.0);
+    annotations.update_text("Aligned", Size::new(100.0, 24.0));
+    annotations.accept_text();
+    let original = state.annotations().shapes().cloned().collect::<Vec<_>>();
+
+    send(&mut state, Event::Begin);
+    settle(&mut state);
+    let top_left = NormalizedPoint { x: 0.125, y: 0.125 };
+    send(&mut state, Event::Corner(0, top_left));
+    send(&mut state, Event::Rotate(1));
+    settle(&mut state);
+    let crop = state.page_editor.draft.as_ref().unwrap().settings.crop;
+    assert_eq!(crop.top_left, top_left);
+    assert_eq!(
+        crop.top_right,
+        NormalizedPoint {
+            x: 1.0,
+            y: top_left.y
+        }
+    );
+    assert_eq!(
+        crop.bottom_left,
+        NormalizedPoint {
+            x: top_left.x,
+            y: 1.0
+        }
+    );
+    assert!(crop.is_axis_aligned());
+    send(&mut state, Event::Accept);
+    assert!(!state.page_editor.is_open());
+
+    let Handle::Rgba { width, .. } = state.image().unwrap().display_handle()
+    else {
+        panic!("expected a corrected PDF raster");
+    };
+    let scale = f64::from(dimensions.0) / f64::from(*width);
+    let angle = std::f32::consts::FRAC_PI_2;
+    let shapes = state.annotations().shapes().collect::<Vec<_>>();
+    for (before, after) in original.iter().zip(&shapes) {
+        let expected = f64::from(before.stroke_width) * scale;
+        assert!((f64::from(after.stroke_width) - expected).abs() < 0.001);
+    }
+    let [rect, arrow, pen] = shapes.as_slice() else {
+        panic!("expected rectangle, arrow, and pen")
+    };
+    assert!((rect.rotation - angle).abs() < 0.001);
+    assert!((pen.rotation - angle).abs() < 0.001);
+    let AnnotationGeometry::Linear { start, end, .. } = arrow.geometry else {
+        panic!("expected arrow endpoints")
+    };
+    assert!((start.x - end.x).abs() < 0.001 && end.y > start.y);
+    let text = state.annotations().texts().next().unwrap();
+    assert!((text.rotation - angle).abs() < 0.001);
+    let _ = update(&mut state, Message::Undo);
+    assert_eq!(
+        state.annotations().shapes().cloned().collect::<Vec<_>>(),
+        original
+    );
+    assert_eq!(state.pages.current().metadata.crop, CropQuad::default());
 }
 
 fn state() -> FastFill {
@@ -661,6 +761,7 @@ fn mouse_release_uses_final_corner_position() {
         mode: viewer::Mode::Frame,
         view: viewer::ViewState::default(),
         rotation: 0,
+        rectangular: false,
     };
     let rect = fastfill::geometry::fit_contain(
         source.source_size,

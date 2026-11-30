@@ -6,7 +6,7 @@ fn blank(size: PageSize) -> ExportPage {
     ExportPage::new(size, None, &Annotations::default())
 }
 
-fn rotated_pdf_fixture() -> Vec<u8> {
+fn rotated_pdf_fixture(user_unit: f32) -> Vec<u8> {
     use pdf_writer::{Finish as _, Str};
 
     let mut source = Pdf::new();
@@ -14,6 +14,7 @@ fn rotated_pdf_fixture() -> Vec<u8> {
     source.catalog(catalog).pages(tree);
     source.pages(tree).kids([page]).count(1);
     let mut original = source.page(page);
+    original.insert(Name(b"UserUnit")).primitive(user_unit);
     original
         .parent(tree)
         .rotate(90)
@@ -40,7 +41,7 @@ fn rotated_pdf_fixture() -> Vec<u8> {
 
 #[test]
 fn preserved_pdf_keeps_rotated_content_and_places_annotations_above_it() {
-    let source = rotated_pdf_fixture();
+    let source = rotated_pdf_fixture(1.0);
     let reference = PdfPageSource {
         document: uuid::Uuid::new_v4(),
         page_index: 0,
@@ -96,15 +97,101 @@ fn preserved_pdf_keeps_rotated_content_and_places_annotations_above_it() {
 }
 
 #[test]
-fn corrected_pdf_export_uses_source_without_a_cached_canvas_image() {
+fn rectangular_crop_preserves_pdf_content_at_each_quarter_turn() {
+    use fastfill::project::{CropQuad, NormalizedPoint};
+
+    let data = Arc::new(rotated_pdf_fixture(2.0));
+    let original = open_pdf(data.clone()).unwrap();
+    let pixels = raster_pdf_page_for_export(&original, 0).unwrap();
+    let reference = PdfPageSource {
+        document: uuid::Uuid::new_v4(),
+        page_index: 0,
+    };
+    let crop = CropQuad {
+        top_left: NormalizedPoint { x: 0.25, y: 0.125 },
+        top_right: NormalizedPoint { x: 0.875, y: 0.125 },
+        bottom_right: NormalizedPoint { x: 0.875, y: 0.75 },
+        bottom_left: NormalizedPoint { x: 0.25, y: 0.75 },
+    };
+    for turns in 0..4 {
+        let correction = PageCorrection {
+            crop,
+            rotation_quarter_turns: turns,
+            ..PageCorrection::default()
+        };
+        let (width, height) = if turns % 2 == 0 {
+            (90.0, 180.0)
+        } else {
+            (180.0, 90.0)
+        };
+        let editor_size = PageSize::new(width * 2.0, height * 2.0);
+        let mut annotations = Annotations::default();
+        annotations.set_tool(Tool::Rectangle);
+        annotations.set_color(AnnotationColor::Red);
+        annotations.set_filled(true);
+        annotations.begin(
+            Pointer::Mouse,
+            Point::new(width * 0.8, height * 0.8),
+            editor_size,
+        );
+        annotations.finish(
+            Pointer::Mouse,
+            Point::new(width * 1.2, height * 1.2),
+            false,
+        );
+        let page = ExportPage::new(editor_size, None, &annotations).with_pdf(
+            reference,
+            data.clone(),
+            correction,
+        );
+        let bytes = iced::futures::executor::block_on(export_pdf(
+            vec![page],
+            false,
+            async |_, _, _| true,
+        ))
+        .unwrap();
+        let output = open_pdf(bytes).unwrap();
+        let page = &output.pages()[0];
+        assert_eq!(page.render_dimensions(), (width, height));
+        assert!(
+            page.resources()
+                .get_x_object(
+                    &hayro_write::hayro_syntax::object::Name::new_unescaped(
+                        b"Source"
+                    ),
+                )
+                .is_some()
+        );
+
+        let expected = correct_image(&pixels, correction).unwrap();
+        let actual = raster_pdf_page_for_export(&output, 0).unwrap();
+        let (pixel_width, pixel_height) = expected.dimensions();
+        assert_eq!(actual.dimensions(), (pixel_width, pixel_height));
+        for (col, row) in [(1, 1), (4, 1), (1, 4), (4, 4)] {
+            let (x, y) = (pixel_width * col / 5, pixel_height * row / 5);
+            assert_eq!(
+                actual.get_pixel(x, y),
+                expected.get_pixel(x, y),
+                "rotation {turns}, pixel {x},{y}"
+            );
+        }
+        let [red, green, blue, alpha] =
+            actual.get_pixel(pixel_width / 2, pixel_height / 2).0;
+        assert!(red > 180 && green < 50 && blue < 50 && alpha == 255);
+    }
+}
+
+#[test]
+fn filtered_pdf_export_renders_source_without_a_cached_canvas_image() {
     let corrected = blank(PageSize::new(144.0, 72.0)).with_pdf(
         PdfPageSource {
             document: uuid::Uuid::new_v4(),
             page_index: 0,
         },
-        Arc::new(rotated_pdf_fixture()),
+        Arc::new(rotated_pdf_fixture(1.0)),
         PageCorrection {
             rotation_quarter_turns: 1,
+            brightness: -10,
             ..PageCorrection::default()
         },
     );
@@ -120,7 +207,7 @@ fn corrected_pdf_export_uses_source_without_a_cached_canvas_image() {
         .pixels;
     assert_eq!(output.dimensions(), (600, 300));
     let [r, g, b, _] = output.get_pixel(300, 75).0;
-    assert!(g > 225 && r < 30 && b < 30);
+    assert!((220..=238).contains(&g) && r < 30 && b < 30);
 }
 
 #[test]

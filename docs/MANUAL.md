@@ -60,7 +60,7 @@ does not wrap automatically. Clicking away accepts; **Escape** discards the
 pending text and formatting changes. A selected text box is still an ordinary
 movable annotation until you enter text editing with the Text tool.
 
-## Correct a page image
+## Crop, rotate, and correct pages
 
 Select a page and choose **Edit page** in the rail. **Frame** shows the source
 and draggable crop corners. **Auto frame** proposes a document outline; **Full
@@ -76,6 +76,12 @@ changes. **Accept** applies them; **Cancel** or Escape keeps the old page.
 Annotations stay tied to the image when it is cropped, rotated, or scaled.
 FastFill warns if an edit would displace annotations. Inspect those placements
 after Accept; Undo can restore the prior page state.
+
+On an imported PDF, drag a corner in **Frame** for a rectangular crop. If an
+earlier perspective crop is active, choose **Full frame** first. PDF annotations
+turn with the page when you use **Rotate left** or **Rotate right**. Cropping or
+rotating a PDF keeps strokes proportional to the source page within the
+supported width range.
 
 ## Capture from a camera
 
@@ -118,9 +124,10 @@ save explicitly. The browser build does not provide that native recovery
 feature.
 
 **Export PDF** preserves supported imported PDF page content, including original
-text, vectors, compressed scans and physical page size. FastFill annotations
-appear on top as a transparent overlay. Corrected pages and some PDFs with
-existing interactive or document-level features use flattened export.
+text, vectors and compressed scans. Rectangular crops and 90° rotations keep the
+original physical scale. FastFill annotations appear on top as a transparent
+overlay. Perspective corrections, color adjustments and some PDFs with existing
+interactive or document-level features use flattened export.
 
 Flattened pages render at 300 DPI and use high-quality JPEG (quality 95) or
 lossless compression when smaller. Choose **Export lossless PDF** from the main
@@ -128,9 +135,9 @@ menu or Commands to flatten the entire document with lossless compression.
 
 The editable project stores the complete original PDF for as long as any of its
 pages are used. A project can therefore contain source pages you removed from
-the page list. Export follows the page list. Use flattened export when sharing
-only the visible page pixels matters, since preserved content can include
-resources outside the visible area.
+the page list. Export follows the page list. A preserved PDF can still contain
+content outside the visible crop. Use **Export lossless PDF** to share only the
+visible page pixels.
 
 Projects hold up to 100 pages, including at most 20 image or blank pages. An
 image may be at most 50 megapixels, with a 200-megapixel budget across source

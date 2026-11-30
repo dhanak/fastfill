@@ -30,6 +30,7 @@ fn source<'a>(
         mode: viewer::Mode::Frame,
         view: viewer::ViewState::default(),
         rotation: 0,
+        rectangular: false,
     }
 }
 

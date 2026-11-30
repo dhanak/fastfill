@@ -223,7 +223,10 @@ fn write_page(
             objects.pair(source_name, source.object);
             content
                 .save_state()
-                .transform([source.unit, 0.0, 0.0, source.unit, 0.0, 0.0])
+                .rect(0.0, 0.0, size.width, size.height)
+                .clip_nonzero()
+                .end_path()
+                .transform(source.transform)
                 .x_object(source_name)
                 .restore_state();
         }

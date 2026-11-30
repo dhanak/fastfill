@@ -1,8 +1,11 @@
 //! Copy PDF content and its resources without resampling the background.
 
 use super::{ExportPage, PageSize, png_stream, write_image};
+use fastfill::correction::PageCorrection;
 use fastfill::pdf_import::{MAX_PDF_BYTES, open_pdf};
+use fastfill::project::PageFilterSettings;
 use hayro_write::hayro_syntax::object::{Array, Dict, Object};
+use hayro_write::hayro_syntax::page::Page;
 use hayro_write::{ChunkSettings, ExtractionQuery};
 use pdf_writer::{Filter, Pdf, Ref};
 use std::collections::BTreeMap;
@@ -11,7 +14,7 @@ use std::collections::BTreeMap;
 pub(super) struct Background {
     pub(super) object: Ref,
     pub(super) size: PageSize,
-    pub(super) unit: f32,
+    pub(super) transform: [f32; 6],
 }
 
 pub(super) fn extract(
@@ -23,8 +26,7 @@ pub(super) fn extract(
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (slot, page) in pages.iter().enumerate() {
         if let Some(source) = &page.source_pdf
-            && source.correction
-                == fastfill::correction::PageCorrection::default()
+            && can_preserve(source.correction)
         {
             groups.entry(source.page.document).or_default().push(slot);
         }
@@ -47,7 +49,8 @@ pub(super) fn extract(
         let mut queries = Vec::new();
         let mut placements = Vec::new();
         for &slot in slots {
-            let index = source_at(slot).page.page_index;
+            let source = source_at(slot);
+            let index = source.page.page_index;
             let page = pdf.pages().get(index).ok_or("PDF page is missing.")?;
             // Keep annotation and widget appearances via the raster path.
             if page.raw().get::<Object<'_>>(b"Annots").is_some()
@@ -74,18 +77,12 @@ pub(super) fn extract(
             {
                 return Err("PDF page content could not be decoded.".into());
             }
-            let unit = page.raw().get::<f32>(b"UserUnit").unwrap_or(1.0);
-            let (width, height) = page.render_dimensions();
-            let size = PageSize::new(width * unit, height * unit);
-            if !size.width.is_finite()
-                || !size.height.is_finite()
-                || size.width <= 0.0
-                || size.height <= 0.0
-            {
-                return Err("PDF page dimensions are invalid.".into());
+            let (size, transform) = placement(page, source.correction)?;
+            if size.width <= 0.0 || size.height <= 0.0 {
+                continue;
             }
             queries.push(ExtractionQuery::new_xobject(index));
-            placements.push((slot, size, unit));
+            placements.push((slot, size, transform));
         }
         if queries.is_empty() {
             continue;
@@ -108,11 +105,15 @@ pub(super) fn extract(
         #[cfg(target_arch = "wasm32")]
         let copied = copy(ids);
         let copied = copied.map_err(|_| "Could not copy the PDF pages.")?;
-        for ((slot, size, unit), object) in
+        for ((slot, size, transform), object) in
             placements.into_iter().zip(copied.root_refs)
         {
             let object = object.map_err(|_| "Could not copy a PDF page.")?;
-            backgrounds[slot] = Some(Background { object, size, unit });
+            backgrounds[slot] = Some(Background {
+                object,
+                size,
+                transform,
+            });
         }
         if document.len().saturating_add(copied.chunk.len()) > MAX_PDF_BYTES {
             return Err("Exported PDF exceeds the 100 MiB limit.".into());
@@ -120,6 +121,43 @@ pub(super) fn extract(
         document.extend(&copied.chunk);
     }
     Ok(backgrounds)
+}
+
+fn can_preserve(correction: PageCorrection) -> bool {
+    correction.filter == PageFilterSettings::default()
+        && correction.brightness == 0
+        && correction.crop.is_axis_aligned()
+}
+
+fn placement(
+    page: &Page<'_>,
+    correction: PageCorrection,
+) -> Result<(PageSize, [f32; 6]), &'static str> {
+    let unit = page.raw().get::<f32>(b"UserUnit").unwrap_or(1.0);
+    let (width, height) = page.render_dimensions();
+    let size = PageSize::new(width * unit, height * unit);
+    if !size.width.is_finite()
+        || !size.height.is_finite()
+        || size.width <= 0.0
+        || size.height <= 0.0
+    {
+        return Err("PDF page dimensions are invalid.");
+    }
+    // The copied form already includes the PDF's own crop and rotation.
+    // The editor's crop starts at the top; PDF coordinates start at the bottom.
+    let crop = correction.crop;
+    let left = crop.top_left.x * size.width;
+    let right = crop.bottom_right.x * size.width;
+    let top = (1.0 - crop.top_left.y) * size.height;
+    let bottom = (1.0 - crop.bottom_right.y) * size.height;
+    let cropped = PageSize::new(right - left, top - bottom);
+    let rotated = PageSize::new(cropped.height, cropped.width);
+    Ok(match correction.rotation_quarter_turns.rem_euclid(4) {
+        1 => (rotated, [0.0, -unit, unit, 0.0, -bottom, right]),
+        2 => (cropped, [-unit, 0.0, 0.0, -unit, right, top]),
+        3 => (rotated, [0.0, unit, -unit, 0.0, top, -left]),
+        _ => (cropped, [unit, 0.0, 0.0, unit, -left, -bottom]),
+    })
 }
 
 pub(super) fn write_alpha(
