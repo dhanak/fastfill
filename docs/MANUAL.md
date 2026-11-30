@@ -117,23 +117,34 @@ recovery snapshot and offer to restore it after an interrupted session; still
 save explicitly. The browser build does not provide that native recovery
 feature.
 
-PDF export flattens pages at 300 DPI. By default it uses high-quality JPEG
-(quality 95), keeping lossless compression for pages where that is smaller.
-Choose **Export lossless PDF** from the main menu or Commands to preserve every
-rendered pixel. Export does not retain original PDF image streams, text or
-vector objects, so file sizes can differ even without annotations.
+**Export PDF** preserves supported imported PDF page content, including original
+text, vectors, compressed scans and physical page size. FastFill annotations
+appear on top as a transparent overlay. Corrected pages and some PDFs with
+existing interactive or document-level features use flattened export.
 
-Projects hold at most 20 pages. An image may be at most 50 megapixels, with a
-200-megapixel budget across source and corrected page images. If an operation
+Flattened pages render at 300 DPI and use high-quality JPEG (quality 95) or
+lossless compression when smaller. Choose **Export lossless PDF** from the main
+menu or Commands to flatten the entire document with lossless compression.
+
+The editable project stores the complete original PDF for as long as any of its
+pages are used. A project can therefore contain source pages you removed from
+the page list. Export follows the page list. Use flattened export when sharing
+only the visible page pixels matters, since preserved content can include
+resources outside the visible area.
+
+Projects hold up to 100 pages, including at most 20 image or blank pages. An
+image may be at most 50 megapixels, with a 200-megapixel budget across source
+images and a separate 200-megapixel budget for corrected images. If an operation
 would exceed a limit, FastFill refuses it without changing the project. Each
 page also limits annotations and retained undo history; the oldest undo steps
 are discarded when the history budget is full.
 
 Memory and storage budgets reserve room for retained undo/redo states. Project
-metadata is limited to 5 MiB; encoded page images plus metadata to 600 MiB.
+metadata is limited to 5 MiB. Images, original PDFs and metadata share a 600 MiB
+storage budget.
 
-PDF import starts at 300 DPI and lowers the resolution, down to 72 DPI, when
-needed to fit the remaining image budget. A warning reports the chosen DPI.
+FastFill renders the selected PDF page on demand and keeps small thumbnails for
+the page rail. The preview resolution does not affect preserved PDF output.
 Browser PDF import and export update progress between processing stages and
 handle cancellation there; a complex individual stage can still take time.
 Errors and warnings can be dismissed manually and disappear after ten seconds.

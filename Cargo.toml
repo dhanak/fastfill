@@ -9,7 +9,7 @@ publish = false
 default = ["gui", "native-camera"]
 gui = [
     "dep:iced", "dep:iced_runtime", "dep:rfd", "pdf-import", "pdf",
-    "krilla/raster-images",
+    "krilla/raster-images", "dep:hayro-write",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys",
 ]
 pdf-import = ["dep:hayro"]
@@ -21,6 +21,7 @@ native-camera = [
 [dependencies]
 hayro = { version = "0.8.0", optional = true, default-features = false,
     features = ["embed-fonts", "embed-cmaps"] }
+hayro-write = { version = "=0.8.0", optional = true }
 iced = { version = "0.14.0", optional = true, features = [
     "advanced",
     "canvas",

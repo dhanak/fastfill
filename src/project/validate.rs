@@ -14,20 +14,32 @@ use std::collections::HashSet;
 pub(super) const MAXIMUM_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
 pub(super) const MAXIMUM_IMAGE_PIXELS: i64 = 50_000_000;
 pub const MAXIMUM_PROJECT_PIXELS: u64 = 200_000_000;
-const MAXIMUM_PAGES: usize = 20;
+pub const MAXIMUM_PAGES: usize = 100;
+pub const MAXIMUM_RASTER_PAGES: usize = 20;
 
 pub(super) fn validate_project(
     project: &Project,
 ) -> Result<(), ProjectLoadError> {
-    if !(1..=2).contains(&project.schema_version) {
-        return invalid(if project.schema_version > 2 {
+    if !(1..=3).contains(&project.schema_version) {
+        return invalid(if project.schema_version > 3 {
             "Project needs a newer FastFill version."
         } else {
             "Project schema is unsupported."
         });
     }
     if project.pages.len() > MAXIMUM_PAGES {
-        return invalid("A project may contain at most 20 pages.");
+        return invalid("A project may contain at most 100 pages.");
+    }
+    if project
+        .pages
+        .iter()
+        .filter(|p| p.source_pdf.is_none())
+        .count()
+        > MAXIMUM_RASTER_PAGES
+    {
+        return invalid(
+            "A project may contain at most 20 image or blank pages.",
+        );
     }
     if utf16_len(&project.title) > 200 {
         return invalid("Project title is too long.");
@@ -47,7 +59,13 @@ pub(super) fn validate_project(
         if project.schema_version == 1 && page.brightness != 0 {
             return invalid("Brightness requires schema-v2 or newer.");
         }
+        if project.schema_version < 3 && page.source_pdf.is_some() {
+            return invalid("PDF sources require schema-v3 or newer.");
+        }
         validate_page(page)?;
+        if page.source_pdf.is_some() {
+            continue;
+        }
         source_pixels += u64::try_from(page.source_pixel_width).unwrap()
             * u64::try_from(page.source_pixel_height).unwrap();
         let (width, height) = corrected_dimensions(

@@ -420,9 +420,10 @@ fn text_line_placement_is_zoom_independent_and_one_persisted_creation() {
         };
         *loaded_bounds = mark.bounds();
         assert_eq!(&loaded, mark);
-        let (Handle::Bytes(_, a), Handle::Bytes(_, b)) =
-            (&opened.images[0].handle, &state.image().unwrap().handle)
-        else {
+        let (Handle::Bytes(_, a), Handle::Bytes(_, b)) = (
+            &opened.images[0].as_ref().unwrap().handle,
+            &state.image().unwrap().handle,
+        ) else {
             panic!("source bytes must survive saving")
         };
         assert_eq!(a, b);

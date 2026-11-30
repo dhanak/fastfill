@@ -64,7 +64,7 @@ other-branch CI packages are unsigned.
   snapping.
 - Multi-selection, resizing, rotation, layers, undo and redo.
 - Touch pan/pinch zoom, mouse navigation and a searchable command palette.
-- Up to 20 pages per editable `.docscan` project, legacy-project loading and PDF
+- Up to 100 pages per editable `.docscan` project, legacy loading and PDF
   export. Native desktop builds also provide automatic recovery.
 
 ## ⚡ Quick start

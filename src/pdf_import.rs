@@ -2,7 +2,8 @@
 
 use crate::image_input::{ImageFormatKind, ImageInfo, MAX_IMAGE_PIXELS};
 use hayro::hayro_interpret::{InterpreterSettings, util::TransformExt};
-use hayro::hayro_syntax::{LoadPdfError, Pdf, object::Object};
+use hayro::hayro_syntax::page::Page;
+use hayro::hayro_syntax::{LoadPdfError, Pdf, PdfData, object::Object};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::{
     Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit,
@@ -15,6 +16,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
+
+mod previews;
+pub use previews::{
+    PdfPreview, inspect_previews, raster_pdf_page, raster_pdf_page_for_export,
+    thumbnail_dimensions,
+};
 
 pub const MAX_PDF_BYTES: usize = 100 * 1024 * 1024;
 const MAX_PAGES: usize = 20;
@@ -146,12 +153,12 @@ pub fn import_pdf_with_progress(
 /// # Errors
 /// Returns the same errors as `import_pdf_with_progress`.
 pub fn import_pdf_with_progress_limited(
-    bytes: Vec<u8>,
+    bytes: impl Into<PdfData>,
     available: usize,
     pixel_budget: u64,
     mut progress: impl FnMut(usize, usize, PdfStage) -> bool,
 ) -> Result<Vec<PdfPageImage>, PdfImportError> {
-    validate_pdf_length(bytes.len())?;
+    let bytes = bytes.into();
     let render = || {
         let future = render_pdf(
             bytes,
@@ -188,28 +195,23 @@ pub fn import_pdf_with_progress_limited(
 /// Returns the validation, rendering and cancellation errors of
 /// `import_pdf_with_progress_limited`.
 pub async fn import_pdf_with_progress_limited_async(
-    bytes: Vec<u8>,
+    bytes: impl Into<PdfData>,
     available: usize,
     pixel_budget: u64,
     progress: impl AsyncFnMut(usize, usize, PdfStage) -> bool,
 ) -> Result<Vec<PdfPageImage>, PdfImportError> {
-    validate_pdf_length(bytes.len())?;
-    render_pdf(bytes, available, pixel_budget, progress).await
+    render_pdf(bytes.into(), available, pixel_budget, progress).await
 }
 
 async fn render_pdf(
-    bytes: Vec<u8>,
+    bytes: PdfData,
     available: usize,
     pixel_budget: u64,
     mut progress: impl AsyncFnMut(usize, usize, PdfStage) -> bool,
 ) -> Result<Vec<PdfPageImage>, PdfImportError> {
+    validate_pdf_length(bytes.as_ref().len())?;
     report(&mut progress, 0, 0, PdfStage::Parsing).await?;
-    let pdf = Pdf::new(bytes).map_err(|reason| match reason {
-        LoadPdfError::Decryption(_) => {
-            error("PDF needs a password or uses unsupported encryption.")
-        }
-        LoadPdfError::Invalid => error("PDF is damaged or invalid."),
-    })?;
+    let pdf = open_pdf(bytes)?;
     let count = pdf.pages().len();
     if count == 0 {
         return Err(error("PDF contains no pages."));
@@ -222,12 +224,6 @@ async fn render_pdf(
     }
     let (sizes, dpi) = preflight(&pdf, pixel_budget.min(MAX_BATCH_PIXELS))?;
     report(&mut progress, 0, count, PdfStage::Ready).await?;
-    let warning = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&warning);
-    let settings = InterpreterSettings {
-        warning_sink: Arc::new(move |_| flag.store(true, Ordering::Relaxed)),
-        ..InterpreterSettings::default()
-    };
     let cache = RenderCache::new();
     let mut images = Vec::with_capacity(count);
     let mut total_bytes = 0;
@@ -235,40 +231,17 @@ async fn render_pdf(
         pdf.pages().iter().zip(sizes).enumerate()
     {
         report(&mut progress, index, count, PdfStage::Interpreting).await?;
-        // The simple render API truncates pixel dimensions. Use an explicit
-        // context so fractional page sizes keep the last row/column.
-        let mut context = RenderContext::new(
-            u16::try_from(width).expect("preflight bounded width"),
-            u16::try_from(height).expect("preflight bounded height"),
-        );
-        render_into(
+        let mut context = interpret_page(
             page,
+            index,
             &cache,
-            &settings,
-            &RenderSettings::default(),
-            &mut context,
-            Affine::scale(f64::from(dpi) / 72.0 * f64::from(unit))
-                * page.initial_transform(true).to_kurbo(),
-        );
-        if warning.load(Ordering::Relaxed) {
-            return Err(PdfImportError(format!(
-                "PDF page {} has unsupported or damaged content.",
-                index + 1
-            )));
-        }
-        context.flush();
+            (width, height),
+            Affine::scale(f64::from(dpi) / 72.0 * f64::from(unit)),
+        )?;
         report(&mut progress, index, count, PdfStage::Rasterizing).await?;
-        let mut pixmap = Pixmap::new(context.width(), context.height());
-        context.render_with(
-            &mut pixmap,
-            &mut Resources::default(),
-            RasterizerSettings {
-                target_init: TargetInit::Clear(WHITE),
-                ..RasterizerSettings::default()
-            },
-        );
+        let pixels = raster_pixels(&mut context);
         report(&mut progress, index, count, PdfStage::Encoding).await?;
-        let image = encode_page(pixmap, width, height, dpi)?;
+        let image = encode_page(pixels, dpi)?;
         total_bytes += image.bytes.len();
         if image.bytes.len() > MAX_PDF_BYTES || total_bytes > MAX_BATCH_BYTES {
             return Err(error(
@@ -281,18 +254,86 @@ async fn render_pdf(
     Ok(images)
 }
 
-fn encode_page(
-    pixmap: Pixmap,
-    width: u32,
-    height: u32,
-    dpi: u16,
-) -> Result<PdfPageImage, PdfImportError> {
-    let pixels = image::RgbaImage::from_raw(
-        width,
-        height,
+/// Parse a bounded PDF source without rendering it.
+///
+/// # Errors
+/// Rejects invalid, oversized or password-protected input.
+pub fn open_pdf(bytes: impl Into<PdfData>) -> Result<Pdf, PdfImportError> {
+    let bytes = bytes.into();
+    validate_pdf_length(bytes.as_ref().len())?;
+    let parse = || Pdf::new(bytes);
+    #[cfg(not(target_arch = "wasm32"))]
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse))
+        .map_err(|_| error("PDF parser failed."))?;
+    #[cfg(target_arch = "wasm32")]
+    let result = parse();
+    result.map_err(|reason| match reason {
+        LoadPdfError::Decryption(_) => {
+            error("PDF needs a password or uses unsupported encryption.")
+        }
+        LoadPdfError::Invalid => error("PDF is damaged or invalid."),
+    })
+}
+
+fn interpret_page<'a>(
+    page: &'a Page<'a>,
+    index: usize,
+    cache: &RenderCache<'a>,
+    (width, height): (u32, u32),
+    scale: Affine,
+) -> Result<RenderContext, PdfImportError> {
+    let warning = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&warning);
+    let settings = InterpreterSettings {
+        warning_sink: Arc::new(move |_| flag.store(true, Ordering::Relaxed)),
+        ..InterpreterSettings::default()
+    };
+    // An explicit context keeps the rounded-up final row and column.
+    let mut context = RenderContext::new(
+        u16::try_from(width).map_err(|_| error("PDF page is too wide."))?,
+        u16::try_from(height).map_err(|_| error("PDF page is too tall."))?,
+    );
+    render_into(
+        page,
+        cache,
+        &settings,
+        &RenderSettings::default(),
+        &mut context,
+        scale * page.initial_transform(true).to_kurbo(),
+    );
+    if warning.load(Ordering::Relaxed) {
+        return Err(PdfImportError(format!(
+            "PDF page {} has unsupported or damaged content.",
+            index + 1
+        )));
+    }
+    context.flush();
+    Ok(context)
+}
+
+fn raster_pixels(context: &mut RenderContext) -> image::RgbaImage {
+    let mut pixmap = Pixmap::new(context.width(), context.height());
+    context.render_with(
+        &mut pixmap,
+        &mut Resources::default(),
+        RasterizerSettings {
+            target_init: TargetInit::Clear(WHITE),
+            ..RasterizerSettings::default()
+        },
+    );
+    image::RgbaImage::from_raw(
+        u32::from(context.width()),
+        u32::from(context.height()),
         pixmap.take_rgba8(ImageAlphaType::Alpha),
     )
-    .expect("renderer dimensions match pixel storage");
+    .expect("renderer dimensions match pixel storage")
+}
+
+fn encode_page(
+    pixels: image::RgbaImage,
+    dpi: u16,
+) -> Result<PdfPageImage, PdfImportError> {
+    let (width, height) = pixels.dimensions();
     let mut bytes = Vec::new();
     // Use the existing codec's fast default, not the renderer's balanced
     // compression. Keep pixels for immediate display; do not decode PNG.
@@ -333,34 +374,34 @@ fn preflight(
     let pages = pdf
         .pages()
         .iter()
-        .map(|page| {
-            let crop = page.intersected_crop_box();
-            if !crop.width().is_finite()
-                || !crop.height().is_finite()
-                || crop.width() <= 0.0
-                || crop.height() <= 0.0
-            {
-                return Err(error("PDF page crop bounds are invalid."));
-            }
-            let unit = page.raw().get::<f32>(b"UserUnit").unwrap_or(1.0);
-            let (width, height) = page.render_dimensions();
-            if !unit.is_finite() || unit <= 0.0 {
-                return Err(error("PDF page unit is invalid."));
-            }
-            let (width, height) = (width * unit, height * unit);
-            // Validate the minimum before searching resolutions; never render
-            // malformed or unbounded physical page dimensions.
-            raster_size_at(width, height, MINIMUM_PDF_DPI)?;
-            // Missing Contents means blank paper; failed decoding does not.
-            if page.raw().get::<Object<'_>>(b"Contents").is_some()
-                && page.page_stream().is_none()
-            {
-                return Err(error("PDF page content could not be decoded."));
-            }
-            Ok((width, height, unit))
-        })
+        .map(page_geometry)
         .collect::<Result<Vec<_>, _>>()?;
     fit_rasters(&pages, pixel_budget)
+}
+
+fn page_geometry(page: &Page<'_>) -> Result<(f32, f32, f32), PdfImportError> {
+    let crop = page.intersected_crop_box();
+    if !crop.width().is_finite()
+        || !crop.height().is_finite()
+        || crop.width() <= 0.0
+        || crop.height() <= 0.0
+    {
+        return Err(error("PDF page crop bounds are invalid."));
+    }
+    let unit = page.raw().get::<f32>(b"UserUnit").unwrap_or(1.0);
+    if !unit.is_finite() || unit <= 0.0 {
+        return Err(error("PDF page unit is invalid."));
+    }
+    let (width, height) = page.render_dimensions();
+    let (width, height) = (width * unit, height * unit);
+    raster_size_at(width, height, MINIMUM_PDF_DPI)?;
+    // Missing Contents means blank paper; failed decoding does not.
+    if page.raw().get::<Object<'_>>(b"Contents").is_some()
+        && page.page_stream().is_none()
+    {
+        return Err(error("PDF page content could not be decoded."));
+    }
+    Ok((width, height, unit))
 }
 
 fn fit_rasters(

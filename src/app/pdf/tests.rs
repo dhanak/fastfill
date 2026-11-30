@@ -1,29 +1,33 @@
 use super::*;
 use crate::app::controller::update;
-use crate::app::pages::MAXIMUM_PAGES;
 use crate::app::project::Operation;
 use crate::app::tests::annotated_page;
 use crate::app::{FastFill, Message, PagePoint, PickPurpose, Pointer, Tool};
-use crate::picker::ImportedImage;
-use fastfill::geometry::Size;
-use fastfill::image_input::{ImageFormatKind, ImageInfo};
-use fastfill::pdf_import::import_pdf;
+use fastfill::project::MAXIMUM_PAGES;
 use iced::widget::image::Handle;
 
 #[test]
 fn replaces_only_an_empty_starter_and_preserves_import_order() {
     let mut state = FastFill::default();
-    assert_eq!(state.pages.pdf_capacity(), 20);
+    assert_eq!(state.pages.pdf_capacity(), MAXIMUM_PAGES);
     let id = begin(&mut state);
-    complete(&mut state, id, &["one", "two"]);
-    assert_eq!(state.pages.names(), ["one.png", "two.png"]);
+    complete(&mut state, id, 2);
+    let first = state.pages.current().metadata.source_pdf.unwrap().document;
     assert_eq!(state.pages.active_index(), 0);
     assert!(state.project.is_dirty(&state.pages));
     let id = begin(&mut state);
-    complete(&mut state, id, &["three", "four"]);
+    complete(&mut state, id, 2);
+    let second = state.pages.current().metadata.source_pdf.unwrap().document;
     assert_eq!(
-        state.pages.names(),
-        ["one.png", "three.png", "four.png", "two.png"]
+        state
+            .pages
+            .iter()
+            .map(|page| {
+                let source = page.metadata.source_pdf.unwrap();
+                (source.document, source.page_index)
+            })
+            .collect::<Vec<_>>(),
+        [(first, 0), (second, 0), (second, 1), (first, 1)]
     );
     assert_eq!(state.pages.active_index(), 1);
 }
@@ -32,9 +36,9 @@ fn replaces_only_an_empty_starter_and_preserves_import_order() {
 fn keeps_an_annotated_starter_and_its_undo_history() {
     let mut state = annotated_page();
     let original = state.annotations().shapes().next().unwrap().clone();
-    assert_eq!(state.pages.pdf_capacity(), 19);
+    assert_eq!(state.pages.pdf_capacity(), MAXIMUM_PAGES - 1);
     let id = begin(&mut state);
-    complete(&mut state, id, &["form"]);
+    complete(&mut state, id, 1);
     assert_eq!(state.pages.len(), 2);
     assert_eq!(state.pages.active_index(), 1);
     let _ = update(&mut state, Message::SelectPage(0));
@@ -61,42 +65,42 @@ fn failure_and_cancel_leave_the_page_order_selection_and_history_unchanged() {
     assert!(active(&state, id));
     let _ = update(&mut state, Message::ImportPdf);
     assert!(active(&state, id));
-    complete(&mut state, id, &["late"]);
+    complete(&mut state, id, 1);
     assert!(state.project.is_idle());
     assert_eq!(state.pages.identity(), identity);
     assert!(state.annotations().has_selection());
     assert!(state.annotations().can_undo());
     let current = begin(&mut state);
-    complete(&mut state, id, &["old worker"]);
+    complete(&mut state, id, 2);
     assert!(active(&state, current));
     assert_eq!(state.pages.identity(), identity);
-    complete(&mut state, current, &["new worker"]);
-    assert_eq!(state.pages.names(), ["new worker.png"]);
+    complete(&mut state, current, 1);
+    assert_eq!(state.pages.len(), 2);
+    assert!(state.pages.current().metadata.source_pdf.is_some());
 }
 
 #[test]
 fn capacity_failure_is_atomic_and_ignores_empty_or_stale_results() {
     let mut state = FastFill::default();
     let id = begin(&mut state);
-    let names = vec!["page"; MAXIMUM_PAGES];
-    complete(&mut state, id, &names);
-    assert_eq!(state.pages.len(), 20);
+    complete(&mut state, id, MAXIMUM_PAGES);
+    assert_eq!(state.pages.len(), MAXIMUM_PAGES);
     assert_eq!(state.pages.pdf_capacity(), 0);
     let identity = state.pages.identity();
     let _ = update(&mut state, Message::ImportPdf);
     assert!(state.project.is_idle());
     assert!(state.status_is_error);
-    complete(&mut state, id, &["stale"]);
+    complete(&mut state, id, 1);
     assert_eq!(state.pages.identity(), identity);
 
     let mut state = annotated_page();
     let identity = state.pages.identity();
     let id = begin(&mut state);
-    complete(&mut state, id, &names);
+    complete(&mut state, id, MAXIMUM_PAGES);
     assert!(state.status_is_error);
     assert_eq!(state.pages.identity(), identity);
     let id = begin(&mut state);
-    complete(&mut state, id, &[]);
+    complete(&mut state, id, 0);
     assert!(state.status_is_error);
     assert_eq!(state.pages.identity(), identity);
 }
@@ -144,7 +148,7 @@ fn pending_text_is_accepted_and_shapes_are_canceled_before_import() {
     crate::app::tests::paste_text(&mut state, "Keep me");
     let id = begin(&mut state);
     assert!(!state.annotations().has_text_edit());
-    complete(&mut state, id, &["form"]);
+    complete(&mut state, id, 1);
     assert_eq!(state.pages.len(), 2);
     let _ = update(&mut state, Message::SelectPage(0));
     assert_eq!(state.annotations().texts().next().unwrap().text, "Keep me");
@@ -192,7 +196,7 @@ fn stage_progress_updates_within_one_page_and_ignores_stale_requests() {
     else {
         panic!("import must be pending")
     };
-    assert!((progress - 1.0 / 3.0).abs() < f32::EPSILON);
+    assert!((progress - 0.5).abs() < f32::EPSILON);
     let _ = update(
         &mut state,
         Message::PdfStage(id + 1, 0, 1, PdfStage::Encoding),
@@ -201,7 +205,7 @@ fn stage_progress_updates_within_one_page_and_ignores_stale_requests() {
 }
 
 #[test]
-fn rasterized_pdf_pages_and_annotations_survive_a_project_round_trip() {
+fn pdf_sources_and_annotations_survive_a_project_round_trip() {
     use crate::app::pages::Pages;
     use crate::app::project_io::{encode_snapshot, prepare_opened};
     use fastfill::project::{load_archive, save_archive};
@@ -214,29 +218,16 @@ fn rasterized_pdf_pages_and_annotations_survive_a_project_round_trip() {
     .unwrap();
     let mut state = annotated_page();
     let id = begin(&mut state);
-    let images = import_pdf(source, 19, |_, _| true)
-        .unwrap()
-        .into_iter()
-        .map(|page| {
-            ImportedImage::from_validated(
-                "form.png".into(),
-                page.bytes,
-                page.info,
-                None,
-            )
-        })
-        .collect::<Vec<_>>();
-    let original_info = images[0].info;
-    let batch = PdfBatch {
-        images,
-        directory: Some(PathBuf::from("forms")),
-        dpi: DEFAULT_PDF_DPI,
-    };
+    let mut batch = prepare_test_batch(&source);
+    batch.directory = Some(PathBuf::from("forms"));
+    let original_size = batch.previews[0].dimensions;
     let _ = update(
         &mut state,
         Message::PdfImported(id, Ok(Some(Arc::new(batch)))),
     );
     assert_eq!(state.image_directory, Some(PathBuf::from("forms")));
+    assert!(state.image().is_none());
+    super::super::pdf_preview::resolve_pending(&mut state);
     let _ = update(&mut state, Message::SetTool(Tool::Rectangle));
     let _ = update(
         &mut state,
@@ -252,10 +243,29 @@ fn rasterized_pdf_pages_and_annotations_survive_a_project_round_trip() {
     );
     let identity = state.pages.identity();
     let archive = encode_snapshot(state.project_snapshot().unwrap()).unwrap();
+    let mut damaged = archive.clone();
+    damaged.project.pages[1]
+        .source_pdf
+        .as_mut()
+        .unwrap()
+        .page_index = 1;
+    assert!(
+        save_archive(&damaged, Cursor::new(Vec::new()))
+            .unwrap_err()
+            .to_string()
+            .contains("PDF page reference")
+    );
     let mut zip = Cursor::new(Vec::new());
     save_archive(&archive, &mut zip).unwrap();
     zip.set_position(0);
     let loaded = load_archive(zip).unwrap();
+    assert_eq!(loaded.assets.len(), 1, "PDF preview PNG must not be saved");
+    assert_eq!(loaded.project.schema_version, 3);
+    assert!(loaded.project.pages[0].source_pdf.is_none());
+    let reference = loaded.project.pages[1].source_pdf.unwrap();
+    assert_eq!(reference.page_index, 0);
+    assert_eq!(loaded.pdf_sources.len(), 1);
+    assert_eq!(loaded.pdf_sources[&reference.document].as_slice(), source);
     let opened = prepare_opened(loaded, None, "form.docscan".into()).unwrap();
     state.pages = Pages::from_opened(&opened).unwrap();
     assert_eq!(state.pages.len(), 2);
@@ -264,12 +274,117 @@ fn rasterized_pdf_pages_and_annotations_survive_a_project_round_trip() {
         assert_eq!(page.annotations.len(), 1);
         assert!(!page.annotations.can_undo());
     }
-    assert!(state.pages.select(1));
-    assert_eq!(
-        state.pages.current().image.as_ref().unwrap().info,
-        original_info
-    );
+    let _ = update(&mut state, Message::SelectPage(1));
+    assert!(state.image().is_none());
+    super::super::pdf_preview::resolve_pending(&mut state);
+    let info = state.image().unwrap().info;
+    assert_eq!((info.width, info.height), original_size,);
     assert_eq!(state.pages.current().size.width, 612.0);
+    state.pages.delete_active();
+    assert!(state.pages.pdf_sources.is_empty());
+}
+
+#[test]
+fn larger_pdf_projects_keep_only_the_active_raster_and_regenerate_history() {
+    use super::super::pdf_preview::resolve_pending;
+    use fastfill::correction::PageCorrection;
+    use fastfill::project::MAXIMUM_PROJECT_PIXELS;
+    use pdf_writer::{Finish as _, Pdf, Rect, Ref};
+
+    let mut pdf = Pdf::new();
+    let mut refs = Ref::new(1);
+    let catalog = refs.bump();
+    let tree = refs.bump();
+    let stream = refs.bump();
+    let pages: Vec<_> = (0..24).map(|_| refs.bump()).collect();
+    pdf.catalog(catalog).pages(tree);
+    pdf.pages(tree).kids(pages.iter().copied()).count(24);
+    pdf.stream(stream, b"1 0 0 rg 0 0 72 144 re f");
+    for page in pages {
+        pdf.page(page)
+            .parent(tree)
+            .contents(stream)
+            .media_box(Rect::new(0.0, 0.0, 72.0, 144.0))
+            .finish();
+    }
+    let batch = prepare_test_batch(&pdf.finish());
+    let mut state = FastFill::default();
+    let id = begin(&mut state);
+    let _ = update(
+        &mut state,
+        Message::PdfImported(id, Ok(Some(Arc::new(batch)))),
+    );
+    assert_eq!(state.pages.len(), 24);
+    assert_eq!(
+        state.pages.remaining_pixel_budget(false),
+        MAXIMUM_PROJECT_PIXELS
+    );
+    assert!(
+        state
+            .pages
+            .iter()
+            .all(|p| p.image.is_none() && p.thumbnail().is_some())
+    );
+
+    let _ = update(&mut state, Message::SelectPage(23));
+    resolve_pending(&mut state); // The first page's late result is stale.
+    assert!(state.pages.iter().all(|p| p.image.is_none()));
+    resolve_pending(&mut state);
+    let info = state.image().unwrap().info;
+    let rotated = Handle::from_rgba(
+        info.height,
+        info.width,
+        [255, 0, 0, 255].repeat((info.width * info.height) as usize),
+    );
+    state
+        .pages
+        .current_mut()
+        .accept_correction(
+            PageCorrection {
+                rotation_quarter_turns: 1,
+                ..PageCorrection::default()
+            },
+            rotated,
+        )
+        .unwrap();
+    assert!(state.image().is_some());
+
+    let _ = update(&mut state, Message::SelectPage(0));
+    assert!(state.pages.iter().all(|p| p.image.is_none()));
+    resolve_pending(&mut state);
+    let _ = update(&mut state, Message::SelectPage(23));
+    // The queue can have picked up the invalidated thumbnail while page 0
+    // was active. It must still run the canvas job for the selected page.
+    while state.image().is_none() {
+        resolve_pending(&mut state);
+        assert!(state.pages.current().pdf_preview_error.is_none());
+    }
+    let _ = update(&mut state, Message::Undo);
+    assert_eq!(state.pages.current().metadata.rotation_quarter_turns, 0);
+    assert!(state.image().is_none());
+    resolve_pending(&mut state);
+    assert_eq!(state.image().unwrap().info, info);
+    assert_eq!(state.pages.iter().filter(|p| p.image.is_some()).count(), 1);
+
+    let snapshot = super::super::project_io::encode_snapshot(
+        state.project_snapshot().unwrap(),
+    )
+    .unwrap();
+    let archive = fastfill::project::save_archive(
+        &snapshot,
+        std::io::Cursor::new(Vec::new()),
+    )
+    .unwrap()
+    .into_inner();
+    let reopened = super::super::project_io::decode_project(
+        std::io::Cursor::new(archive),
+        None,
+        "many-pages.docscan".into(),
+    )
+    .unwrap();
+    assert_eq!(reopened.project.pages.len(), 24);
+    assert!(reopened.images.iter().all(Option::is_none));
+    assert_eq!(reopened.pdf_sources.len(), 1);
 }
 
 fn begin(state: &mut FastFill) -> u64 {
@@ -280,49 +395,31 @@ fn begin(state: &mut FastFill) -> u64 {
     id
 }
 
-fn complete(state: &mut FastFill, id: u64, names: &[&str]) {
+fn complete(state: &mut FastFill, id: u64, count: usize) {
     let batch = PdfBatch {
-        images: names.iter().map(|name| image(name)).collect(),
+        previews: (0..count)
+            .map(|_| PreparedPage {
+                dimensions: (600, 900),
+                thumbnail: Handle::from_rgba(1, 1, vec![255; 4]),
+            })
+            .collect(),
+        source: Arc::new(Vec::new()),
         directory: None,
-        dpi: DEFAULT_PDF_DPI,
     };
     let _ = update(state, Message::PdfImported(id, Ok(Some(Arc::new(batch)))));
 }
 
-#[test]
-fn reduced_dpi_import_warns_without_duplicating_the_success_status() {
-    let mut state = FastFill::default();
-    let id = begin(&mut state);
-    let batch = PdfBatch {
-        images: vec![image("reduced")],
-        directory: None,
-        dpi: 239,
-    };
-    let _ = update(
-        &mut state,
-        Message::PdfImported(id, Ok(Some(Arc::new(batch)))),
-    );
-    assert_eq!(state.status, "Imported 1 PDF pages.");
-    assert!(!state.status_is_error);
-    let notice = state.notice.as_ref().unwrap();
-    assert!(!notice.error);
-    assert!(notice.message.contains("239 DPI"));
-    let _ = update(&mut state, Message::DismissNotice);
-    assert!(state.notice.is_none());
-    assert_eq!(state.status, "Imported 1 PDF pages.");
-}
-
-fn image(name: &str) -> ImportedImage {
-    ImportedImage {
-        handle: Handle::from_rgba(1, 1, vec![255; 4]),
-        display: None,
-        name: format!("{name}.png"),
-        size: Size::new(600.0, 900.0),
-        info: ImageInfo {
-            width: 600,
-            height: 900,
-            format: ImageFormatKind::Png,
-        },
+fn prepare_test_batch(source: &[u8]) -> PdfBatch {
+    let source = Arc::new(source.to_vec());
+    let previews = iced::futures::executor::block_on(inspect_previews(
+        source.clone(),
+        MAXIMUM_PAGES,
+        async |_, _, _| true,
+    ))
+    .unwrap();
+    PdfBatch {
+        previews: prepare_pages(previews),
+        source,
         directory: None,
     }
 }

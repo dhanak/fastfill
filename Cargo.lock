@@ -924,6 +924,7 @@ version = "1.0.0-alpha.2"
 dependencies = [
  "atomicwrites",
  "hayro",
+ "hayro-write",
  "iced",
  "iced_runtime",
  "image",
@@ -1547,6 +1548,18 @@ dependencies = [
  "rustc-hash 2.1.3",
  "smallvec",
  "zune-jpeg 0.5.15",
+]
+
+[[package]]
+name = "hayro-write"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "536f0afb4d9012133d893371600c5effe3a1edb31f1ca6c3219ce261ca4ed3de"
+dependencies = [
+ "flate2",
+ "hayro-syntax",
+ "pdf-writer",
+ "rustc-hash 2.1.3",
 ]
 
 [[package]]

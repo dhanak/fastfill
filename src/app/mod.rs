@@ -14,6 +14,7 @@ mod page_edit;
 mod pages;
 mod palette;
 mod pdf;
+mod pdf_preview;
 mod project;
 mod project_io;
 mod project_view;
@@ -73,6 +74,7 @@ const TEXT_EDITOR_ID: &str = "inline-text-editor";
 #[allow(clippy::struct_excessive_bools)]
 struct FastFill {
     pages: Pages,
+    pdf_preview: pdf_preview::PreviewQueue,
     project: ProjectSession,
     navigation: Navigation,
     theme_override: Option<iced::Theme>,
@@ -190,6 +192,7 @@ pub(crate) enum Message {
     PdfProgress(u64, usize, usize),
     PdfStage(u64, usize, usize, fastfill::pdf_import::PdfStage),
     PdfImported(u64, Result<Option<std::sync::Arc<pdf::PdfBatch>>, String>),
+    PdfPreviewReady(u64, Result<pdf_preview::Ready, String>),
     #[cfg(test)]
     SelectPage(usize),
     MovePageLeft,

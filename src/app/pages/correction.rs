@@ -68,7 +68,11 @@ impl EditorPage {
         PageVersion::new(
             self.metadata.clone(),
             self.size,
-            self.image.as_ref().and_then(|image| image.display.clone()),
+            if self.metadata.source_pdf.is_some() {
+                None
+            } else {
+                self.image.as_ref().and_then(|image| image.display.clone())
+            },
             self.image.as_ref().map_or(self.size, |image| image.size),
         )
     }
@@ -133,23 +137,43 @@ impl EditorPage {
             .commit_page_change(staged, context)
             .ok_or("Page edit is stale; current page kept.")?;
         self.versions.entry(old_context).or_insert(old);
-        self.versions.insert(
-            context,
-            PageVersion::new(metadata, size, Some(display), pixels),
-        );
-        self.restore_version()?;
+        let pdf = metadata.source_pdf.is_some();
+        let (stored, preview) = if pdf {
+            (None, Some(display))
+        } else {
+            (Some(display), None)
+        };
+        self.versions
+            .insert(context, PageVersion::new(metadata, size, stored, pixels));
+        self.restore_version(preview)?;
         self.prune_versions();
         Ok(moved)
     }
 
-    fn restore_version(&mut self) -> Result<(), String> {
+    fn restore_version(
+        &mut self,
+        preview: Option<Handle>,
+    ) -> Result<(), String> {
         let version = self
             .versions
             .get(&self.annotations.page_context())
             .ok_or("Page history is unavailable; current page kept.")?;
         self.metadata.clone_from(&version.metadata);
         self.size = version.size;
-        if let Some(image) = &mut self.image {
+        if self.metadata.source_pdf.is_some() {
+            // The PDF is the source for every history step. Regenerate its
+            // page after undo/redo instead of retaining full raster versions.
+            self.pdf_thumbnail = None;
+            self.pdf_preview_error = None;
+            if let Some(preview) = preview
+                && let Some(image) = &mut self.image
+            {
+                image.display = Some(preview);
+                image.size = version.pixels;
+            } else {
+                self.image = None;
+            }
+        } else if let Some(image) = &mut self.image {
             image.display.clone_from(&version.display);
             image.size = version.pixels;
         }
@@ -168,7 +192,7 @@ impl EditorPage {
         };
         if changed
             && context != self.annotations.page_context()
-            && let Err(error) = self.restore_version()
+            && let Err(error) = self.restore_version(None)
         {
             if redo {
                 self.annotations.undo();

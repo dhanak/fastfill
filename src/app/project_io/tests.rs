@@ -82,6 +82,7 @@ fn distinct_sources_stage_each_correction_without_changing_saved_pixels() {
     assert_eq!(opened.project, archive.project);
     assert_eq!(opened.images.len(), 4);
     for (page, image) in opened.project.pages.iter().zip(&opened.images) {
+        let image = image.as_ref().unwrap();
         let corrected =
             correct_image(&source, PageCorrection::from(page)).unwrap();
         let Handle::Rgba {
@@ -168,6 +169,8 @@ fn corrected_projects_edit_and_round_trip_without_baking_in_corrections() {
     }
     assert!(!annotations.can_undo());
     for (first, second) in reopen(&archive).images.iter().zip(reloaded.images) {
+        let first = first.as_ref().unwrap();
+        let second = second.unwrap();
         let Handle::Rgba { pixels: first, .. } = first.display_handle() else {
             panic!("staged pixels")
         };

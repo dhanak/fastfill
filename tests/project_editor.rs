@@ -83,6 +83,7 @@ fn every_tool_survives_schema_conversion_with_layer_order_and_identity() {
     let bytes = png.into_inner();
     let info = validate_image(&bytes).unwrap();
     let archive = LoadedProject {
+        pdf_sources: BTreeMap::new(),
         project: Project {
             schema_version: 1,
             id: Uuid::from_u128(10),
@@ -505,6 +506,7 @@ fn blank_page() -> ProjectPage {
         source_asset: "page.png".into(),
         source_pixel_width: 600,
         source_pixel_height: 900,
+        source_pdf: None,
         crop: CropQuad::default(),
         rotation_quarter_turns: 0,
         filter: PageFilterSettings::default(),

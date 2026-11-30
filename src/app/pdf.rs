@@ -2,27 +2,29 @@
 
 use super::project::Operation;
 use super::{FastFill, ImagePicker, Message};
-use crate::picker::ImportedImage;
-#[cfg(not(target_arch = "wasm32"))]
-use fastfill::pdf_import::import_pdf_with_progress_limited;
-#[cfg(target_arch = "wasm32")]
-use fastfill::pdf_import::import_pdf_with_progress_limited_async;
 use fastfill::pdf_import::{
-    DEFAULT_PDF_DPI, MAX_PDF_BYTES, PdfStage, validate_pdf_length,
+    MAX_PDF_BYTES, PdfStage, inspect_previews, validate_pdf_length,
 };
 use iced::Task;
 #[cfg(not(target_arch = "wasm32"))]
 use iced::futures::StreamExt;
 use iced::futures::channel::mpsc;
+use iced::widget::image::Handle;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug)]
 pub(crate) struct PdfBatch {
-    images: Vec<ImportedImage>,
+    previews: Vec<PreparedPage>,
+    source: Arc<Vec<u8>>,
     directory: Option<PathBuf>,
-    dpi: u16,
+}
+
+#[derive(Debug)]
+pub(super) struct PreparedPage {
+    pub(super) dimensions: (u32, u32),
+    pub(super) thumbnail: Handle,
 }
 
 pub(super) fn update(
@@ -54,8 +56,8 @@ pub(super) fn update(
                 let (label, step) = match phase {
                     PdfStage::Parsing => ("Reading PDF structure", 0.0),
                     PdfStage::Interpreting => ("Interpreting", 0.0),
-                    PdfStage::Rasterizing => ("Rendering", 1.0),
-                    PdfStage::Encoding => ("Compressing image", 2.0),
+                    PdfStage::Rasterizing => ("Rendering thumbnail", 1.0),
+                    PdfStage::Encoding => ("Compressing image", 1.0),
                     PdfStage::Ready => ("Ready", 0.0),
                 };
                 set_progress(state, *done, *total, step);
@@ -82,11 +84,11 @@ fn set_progress(state: &mut FastFill, done: usize, total: usize, step: f32) {
     if let Operation::ImportingPdf { progress, .. } =
         &mut state.project.operation
     {
-        // Three work stages per page; this is not an elapsed-time estimate.
+        // Two work stages per page; this is not an elapsed-time estimate.
         *progress = if total == 0 {
             0.0
         } else {
-            ((done as f32 * 3.0 + step) / (total as f32 * 3.0)).clamp(0.0, 1.0)
+            ((done as f32 * 2.0 + step) / (total as f32 * 2.0)).clamp(0.0, 1.0)
         };
     }
 }
@@ -114,7 +116,7 @@ fn begin(state: &mut FastFill) -> Task<Message> {
     state.cancel_interaction();
     let available = state.pages.pdf_capacity();
     if available == 0 {
-        state.status = "Project already has the maximum of 20 pages.".into();
+        state.status = "Project already has the maximum of 100 pages.".into();
         state.status_is_error = true;
         return Task::none();
     }
@@ -127,10 +129,7 @@ fn begin(state: &mut FastFill) -> Task<Message> {
     };
     state.status = "Selecting a PDF…".into();
     state.status_is_error = false;
-    let budget = state
-        .pages
-        .remaining_pixel_budget(state.pages.empty_starter());
-    import_task(id, available, budget, cancel, state.image_directory.clone())
+    import_task(id, available, cancel, state.image_directory.clone())
 }
 
 fn finish(
@@ -145,7 +144,9 @@ fn finish(
         return;
     }
     match result {
-        Ok(Some(batch)) if state.pages.import_images(&batch.images) => {
+        Ok(Some(batch))
+            if state.pages.import_pdf(&batch.previews, &batch.source) =>
+        {
             if let Some(directory) = &batch.directory {
                 state.image_directory = Some(directory.clone());
             }
@@ -154,18 +155,8 @@ fn finish(
                 super::rail::page_top(state, state.pages.active_index());
             state.cancel_interaction();
             state.status =
-                format!("Imported {} PDF pages.", batch.images.len());
+                format!("Imported {} PDF pages.", batch.previews.len());
             state.status_is_error = false;
-            if batch.dpi < DEFAULT_PDF_DPI {
-                super::notice::warning(
-                    state,
-                    format!(
-                        "PDF import resolution reduced from {DEFAULT_PDF_DPI} \
-                     to {} DPI to fit the project image memory budget.",
-                        batch.dpi,
-                    ),
-                );
-            }
         }
         Ok(Some(_)) => {
             state.status = state.pages.import_error().into();
@@ -185,7 +176,6 @@ fn finish(
 fn import_task(
     id: u64,
     available: usize,
-    pixel_budget: u64,
     cancel: Arc<AtomicBool>,
     directory: Option<PathBuf>,
 ) -> Task<Message> {
@@ -198,14 +188,20 @@ fn import_task(
             let worker = std::thread::Builder::new()
                 .name("fastfill-pdf-import".into())
                 .spawn(move || {
-                    let result = iced::futures::executor::block_on(pick_pdf(
-                        directory,
-                        available,
-                        pixel_budget,
-                        cancel,
-                        id,
-                        completion.clone(),
-                    ));
+                    let result = std::panic::catch_unwind(
+                        std::panic::AssertUnwindSafe(|| {
+                            iced::futures::executor::block_on(pick_pdf(
+                                directory,
+                                available,
+                                cancel,
+                                id,
+                                completion.clone(),
+                            ))
+                        }),
+                    )
+                    .unwrap_or_else(|_| {
+                        Err("PDF import worker failed.".into())
+                    });
                     let _ = completion
                         .unbounded_send(Message::PdfImported(id, result));
                 });
@@ -227,14 +223,7 @@ fn import_task(
         Task::batch([
             Task::run(receiver, std::convert::identity),
             Task::perform(
-                pick_pdf(
-                    directory,
-                    available,
-                    pixel_budget,
-                    cancel,
-                    id,
-                    sender,
-                ),
+                pick_pdf(directory, available, cancel, id, sender),
                 move |result| Message::PdfImported(id, result),
             ),
         ])
@@ -244,7 +233,6 @@ fn import_task(
 async fn pick_pdf(
     directory: Option<PathBuf>,
     available: usize,
-    pixel_budget: u64,
     cancel: Arc<AtomicBool>,
     id: u64,
     progress: mpsc::UnboundedSender<Message>,
@@ -283,6 +271,7 @@ async fn pick_pdf(
         (file.read().await, None)
     };
     validate_pdf_length(bytes.len()).map_err(|error| error.to_string())?;
+    let bytes = Arc::new(bytes);
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
@@ -295,48 +284,41 @@ async fn pick_pdf(
         !cancel.load(Ordering::Relaxed)
             && progress.unbounded_send(message).is_ok()
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let pages = import_pdf_with_progress_limited(
-        bytes,
+    let pages = inspect_previews(
+        bytes.clone(),
         available,
-        pixel_budget,
-        notify,
-    );
-    #[cfg(target_arch = "wasm32")]
-    let pages = import_pdf_with_progress_limited_async(
-        bytes,
-        available,
-        pixel_budget,
         async |done, total, stage| {
             if !notify(done, total, stage) {
                 return false;
             }
+            #[cfg(target_arch = "wasm32")]
             crate::browser_progress::yield_for_paint().await;
             !cancel.load(Ordering::Relaxed)
         },
     )
     .await;
     let pages = pages.map_err(|error| error.to_string())?;
-    let dpi = pages.first().map_or(DEFAULT_PDF_DPI, |page| page.dpi);
-    let images = pages
-        .into_iter()
-        .enumerate()
-        .map(|(index, page)| {
-            let mut image = ImportedImage::from_validated(
-                format!("{} — page {}.png", file.file_name(), index + 1),
-                page.bytes,
-                page.info,
-                directory.clone(),
-            );
-            image.set_pixels(page.pixels);
-            image
-        })
-        .collect();
     Ok(Some(Arc::new(PdfBatch {
-        images,
+        previews: prepare_pages(pages),
+        source: bytes,
         directory,
-        dpi,
     })))
+}
+
+fn prepare_pages(
+    pages: Vec<fastfill::pdf_import::PdfPreview>,
+) -> Vec<PreparedPage> {
+    pages
+        .into_iter()
+        .map(|page| PreparedPage {
+            dimensions: page.dimensions,
+            thumbnail: Handle::from_rgba(
+                page.thumbnail.width(),
+                page.thumbnail.height(),
+                page.thumbnail.into_raw(),
+            ),
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -362,7 +362,7 @@ fn page_limit_and_canceled_adds_keep_the_current_document() {
         update(&mut state, Message::ImagePicked(PickPurpose::Add, Ok(None)));
     assert_eq!(state.pages.len(), 1);
     assert!(state.image().is_none());
-    for index in 0..MAXIMUM_PAGES {
+    for index in 0..MAXIMUM_RASTER_PAGES {
         let _ = update(&mut state, Message::AddPage);
         let _ = update(
             &mut state,

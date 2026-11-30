@@ -56,6 +56,8 @@ pub(super) fn update(
                     format!("PDF page {} of {total}: Compressing…", done + 1)
                 } else if *phase == PdfStage::Rasterizing {
                     format!("PDF page {} of {total}: Rendering…", done + 1)
+                } else if *phase == PdfStage::Interpreting {
+                    "Copying original PDF content…".into()
                 } else {
                     format!("Exporting PDF: {done} of {total} pages ready…")
                 };
@@ -89,13 +91,25 @@ fn begin(state: &mut FastFill, lossless: bool) -> Task<Message> {
         .pages
         .iter()
         .map(|page| {
-            ExportPage::new(
+            let output = ExportPage::new(
                 page.size,
                 page.image
                     .as_ref()
                     .map(|image| image.display_handle().clone()),
                 &page.annotations,
-            )
+            );
+            if let Some(source) = page.metadata.source_pdf
+                && let Some(bytes) =
+                    state.pages.pdf_sources.get(&source.document)
+            {
+                output.with_pdf(
+                    source,
+                    bytes.clone(),
+                    fastfill::correction::PageCorrection::from(&page.metadata),
+                )
+            } else {
+                output
+            }
         })
         .collect();
     let id = state.project.request_id();

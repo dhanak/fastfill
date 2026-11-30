@@ -97,22 +97,30 @@ disabled when diagnosing them.
 - `web/`: browser camera, clipboard and download adapters.
 - `tests/samples/`, `tests/goldens/`, `docs/samples/`: shared fixtures.
 
-Projects allow 20 pages, 50 MP per source image and 200 MP each across source
-and corrected page images. Admission reserves the largest display size in each
-page's retained history. Encoded images are limited to 100 MiB each; images plus
-metadata to 600 MiB. Compact JSON manifests have a 5 MiB budget. Edits and
-imports are checked before commit, including normalized image bytes and retained
-undo/redo metadata capacity.
+Projects allow 100 pages total, including at most 20 image or blank pages.
+Images have a 50 MP per-page limit and separate 200 MP totals across source and
+corrected pages. Admission reserves the largest display size in each image
+page's retained history. Encoded images and original PDFs are limited to 100 MiB
+each, with a 600 MiB combined storage budget including metadata. Compact JSON
+manifests have a 5 MiB budget. Edits and imports are checked before commit,
+including normalized image bytes and retained undo/redo metadata capacity.
 
 Each page allows 10,000 annotations; each text box 10,000 UTF-16 units,
 including paste; each ink stroke 100,000 samples. Each page keeps a 64 MiB
 undo/redo budget and drops oldest states first. These limits bound retained
 project data, not every renderer allocation or temporary worker buffer.
 
-Schema-v1 documents still load. Brightness uses schema-v2; unchanged legacy
-annotation metadata survives a save. Unsupported font families and affine
-shear/scaling are rejected rather than silently distorted. Soft-wrap fitting
-hints load, but text editing uses natural width and explicit newlines.
+Schema-v1 documents still load. Brightness uses schema-v2. Preserved PDF sources
+use schema-v3, with one ZIP entry per imported PDF and page-index references in
+the manifest. PDF-backed pages save no PNG assets. Projects from the first
+schema-v3 iteration still open, with previews rendered from the PDF source. The
+app retains thumbnails up to 160 pixels on their longest edge and a single
+active PDF page preview. New canvas previews are capped at 2,048 pixels per
+edge. Correction history stores settings and geometry for PDF pages. On undo or
+redo the app regenerates the preview. Unchanged legacy annotation metadata
+survives a save. Unsupported font families and affine shear/scaling are rejected
+rather than silently distorted. Soft-wrap fitting hints load, but text editing
+uses natural width and explicit newlines.
 
 Native recovery uses the existing per-user FastFill paths on each platform. Set
 `FASTFILL_RECOVERY_DIR` to an absolute test directory to isolate recovery tests.
@@ -165,13 +173,16 @@ Regenerate the printable sample form with `make sample-form`. The Python
 generator uses `uv` script metadata; it needs no workspace virtual environment.
 `node tools/source-size.mjs` reports indicative production source size.
 
-PDF export uses the shared software canvas at 300 DPI. Default export compares
-JPEG quality 95 with lossless PNG image streams and keeps the smaller encoding
-per page. The lossless command always uses PNG row predictors; both paths use
-grayscale only when all pixels have equal RGB channels. Neither downsamples.
-Each page is compressed and written before rendering the next, so the document
-does not retain every uncompressed export raster. The original PDF object graph
-is not retained on import.
+Default PDF export uses Hayro's matching writer to copy supported PDF pages as
+form objects, batching pages by source so they share fonts and images. Output
+uses the source page's visible dimensions. FastFill draws annotations with the
+shared software canvas and exports them as a lossless image with a soft mask.
+Page corrections and unsupported PDF features render the original source on
+demand for the flattened path, independently of the canvas preview.
+
+Flattened export compares JPEG quality 95 with lossless PNG image streams and
+keeps the smaller encoding per page. The lossless command flattens every page
+using PNG row predictors. Both use grayscale only when RGB channels are equal.
 
 Compare compact and lossless export sizes explicitly:
 
@@ -184,6 +195,9 @@ FASTFILL_PDF_INPUT=form.pdf FASTFILL_PDF_OUTPUT=/tmp/export.pdf \
 The output path is optional and must not exist; it receives compact output. The
 probe reports input, lossless and compact sizes, plus timings. Use optimized
 builds for performance measurements; the probe is excluded from normal tests.
+Set `FASTFILL_PDF_PRESERVED_ONLY=1` to check content-preserving output size for
+an unannotated PDF without generating display previews. That mode expects every
+page to support preservation.
 
 ## Native camera diagnostics
 

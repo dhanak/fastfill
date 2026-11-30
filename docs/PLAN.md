@@ -59,6 +59,24 @@ repository transition. Earlier implementation history remains in Git.
   previous export 26,023,525 bytes, improved lossless export 19,251,808 bytes.
   User confirms compact export is now 11.2 MB.
 
+## PDF page preservation
+
+- [x] Store original PDFs once per import and retain their references on save.
+- [x] Export supported uncorrected PDF pages with their original content and
+  physical dimensions. Draw FastFill annotations above them. Unannotated
+  `test-3.pdf` exports at 16,752,901 bytes versus 16,750,592 bytes in the
+  source, keeping all nine scan images. The user confirmed preserved content and
+  visible annotations in an exported PDF.
+- [x] Generate PDF canvas previews on demand, retain only the active raster and
+  small rail thumbnails, and save PDF-backed pages without preview PNGs. Raise
+  the project cap to 100 pages with the 20-image-page and raster budgets still
+  in place for image-backed pages. A native probe of `test-3.pdf` used about
+  12.5 MB for the nine thumbnails and the active page's pixel buffers.
+- [ ] Check preview switching, save/reopen and flattened fallback from a larger,
+  mixed project in desktop and WASM builds.
+- [ ] Preserve simple crop and rotation edits where compatible with page content
+  retention.
+
 ## Remaining hardware validation
 
 - [ ] SP6 save/export, reopen and inspect the saved/exported output (7A).
@@ -89,8 +107,8 @@ visible lag returns.
 - Legacy soft-wrap hints load, but text uses explicit newlines and natural
   width. Unmapped font families and affine scaling/shear are rejected
   explicitly.
-- PDF export is flattened; keep the editable project. Physical paper sizes
-  follow the current 612-point-width convention rather than original PDF size.
+- Flattened PDF pages use the current 612-point-width convention. Preserved PDF
+  pages retain their original visible physical size.
 - Canvas editing requires a pointing device; screen-reader support is limited.
 
 Do not close hardware checkpoints based only on software tests. Record manual

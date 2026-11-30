@@ -2,8 +2,12 @@
 
 use super::render::draw_annotation;
 use fastfill::annotations::{Annotations, OwnedAnnotation};
+use fastfill::correction::{PageCorrection, correct_image};
 use fastfill::geometry::{Rect, Size as PageSize, fit_contain};
-use fastfill::pdf_import::{PdfStage, raster_size};
+use fastfill::pdf_import::{
+    MAX_PDF_BYTES, PdfStage, open_pdf, raster_pdf_page_for_export, raster_size,
+};
+use fastfill::project::{MAXIMUM_PAGES, PdfPageSource};
 use iced::advanced::Renderer as _;
 use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::renderer::Headless;
@@ -13,11 +17,21 @@ use image::ImageEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use pdf_writer::types::Predictor;
 use pdf_writer::{Content, Filter, Name, Pdf, Ref};
+use std::sync::Arc;
+
+mod preserved;
 
 pub(crate) struct ExportPage {
     size: PageSize,
     image: Option<Handle>,
     annotations: Vec<OwnedAnnotation>,
+    source_pdf: Option<PdfSource>,
+}
+
+struct PdfSource {
+    page: PdfPageSource,
+    bytes: Arc<Vec<u8>>,
+    correction: PageCorrection,
 }
 
 impl ExportPage {
@@ -33,7 +47,22 @@ impl ExportPage {
                 .ordered_annotations()
                 .map(OwnedAnnotation::from)
                 .collect(),
+            source_pdf: None,
         }
+    }
+
+    pub(crate) fn with_pdf(
+        mut self,
+        source: PdfPageSource,
+        bytes: Arc<Vec<u8>>,
+        correction: PageCorrection,
+    ) -> Self {
+        self.source_pdf = Some(PdfSource {
+            page: source,
+            bytes,
+            correction,
+        });
+        self
     }
 }
 
@@ -42,97 +71,202 @@ pub(crate) async fn export_pdf(
     lossless: bool,
     mut progress: impl AsyncFnMut(usize, usize, PdfStage) -> bool,
 ) -> Result<Vec<u8>, String> {
-    use pdf_writer::Finish as _;
-
-    if pages.is_empty() || pages.len() > 20 {
-        return Err("PDF export requires between 1 and 20 pages.".into());
+    if pages.is_empty() || pages.len() > MAXIMUM_PAGES {
+        return Err("PDF export requires between 1 and 100 pages.".into());
     }
-    let mut total_pixels = 0_u64;
-    let sizes = pages
-        .iter()
-        .map(|page| {
-            let (width, height) =
-                raster_size(page.size.width, page.size.height)
-                    .map_err(|error| error.to_string())?;
-            total_pixels += u64::from(width) * u64::from(height);
-            // Work is page-at-a-time, but cap total CPU/output work as well.
-            if total_pixels > 200_000_000 {
-                return Err("PDF export exceeds 200 megapixels.".into());
-            }
-            Ok((width, height))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    report(&mut progress, 0, pages.len(), PdfStage::Rasterizing).await?;
-    let mut renderer = new_renderer().await?;
+    let preserve = !lossless && pages.iter().any(|p| p.source_pdf.is_some());
+    let sizes =
+        raster_plan(&pages, |_, page| preserve && page.source_pdf.is_some())?;
+    let stage = if preserve {
+        PdfStage::Interpreting
+    } else {
+        PdfStage::Rasterizing
+    };
+    report(&mut progress, 0, pages.len(), stage).await?;
     let mut document = Pdf::new();
-    let catalog = Ref::new(1);
-    let tree = Ref::new(2);
-    let page_ids: Vec<_> = (0..pages.len())
-        .map(|i| Ref::new(3 + i32::try_from(i).expect("at most 20 pages") * 3))
-        .collect();
+    document.set_version(1, 7);
+    let mut ids = Ref::new(1);
+    let catalog = ids.bump();
+    let tree = ids.bump();
+    let page_ids: Vec<_> = pages.iter().map(|_| ids.bump()).collect();
     document.catalog(catalog).pages(tree);
     document
         .pages(tree)
         .kids(page_ids.iter().copied())
-        .count(i32::try_from(pages.len()).expect("at most 20 pages"));
-    for (index, (page, dimensions)) in pages.iter().zip(sizes).enumerate() {
-        if index > 0 {
+        .count(i32::try_from(pages.len()).expect("bounded page count"));
+    let backgrounds = if preserve {
+        preserved::extract(&pages, &mut document, &mut ids)?
+    } else {
+        vec![None; pages.len()]
+    };
+    let sizes = if preserve {
+        raster_plan(&pages, |i, _| backgrounds[i].is_some())?
+    } else {
+        sizes
+    };
+    let mut renderer = None;
+    for (index, ((page, dimensions), background)) in
+        pages.iter().zip(sizes).zip(backgrounds).enumerate()
+    {
+        if index > 0 || preserve {
             report(&mut progress, index, pages.len(), PdfStage::Rasterizing)
                 .await?;
         }
-        let pixels = rasterize(&mut renderer, page, dimensions)?;
-        report(&mut progress, index, pages.len(), PdfStage::Encoding).await?;
-        let (compressed, gray, filter) =
-            image_stream(pixels, dimensions, lossless)?;
-        let page_id = page_ids[index];
-        let image_id = page_id.next();
-        let content_id = image_id.next();
-        let name = Name(b"Page");
-        let mut output = document.page(page_id);
-        output.parent(tree).media_box(pdf_writer::Rect::new(
-            0.0,
-            0.0,
-            page.size.width,
-            page.size.height,
-        ));
-        output.contents(content_id);
-        output.resources().x_objects().pair(name, image_id);
-        output.finish();
-        let width = i32::try_from(dimensions.0).expect("bounded raster width");
-        let mut image = document.image_xobject(image_id, &compressed);
-        image
-            .width(width)
-            .height(i32::try_from(dimensions.1).expect("bounded raster height"))
-            .bits_per_component(8)
-            .filter(filter);
-        if gray {
-            image.color_space().device_gray();
+        let image = if let Some(dimensions) = dimensions {
+            if renderer.is_none() {
+                renderer = Some(new_renderer().await?);
+            }
+            let renderer = renderer.as_mut().expect("initialized above");
+            let mut pixels =
+                draw_raster(renderer, page, dimensions, background.is_some())?;
+            report(&mut progress, index, pages.len(), PdfStage::Encoding)
+                .await?;
+            let image = ids.bump();
+            let mask = if background.is_some() {
+                Some(preserved::write_alpha(
+                    &mut document,
+                    &mut ids,
+                    &mut pixels,
+                    dimensions,
+                )?)
+            } else {
+                None
+            };
+            let (compressed, gray, filter) =
+                image_stream(pixels, dimensions, lossless || mask.is_some())?;
+            write_image(
+                &mut document,
+                image,
+                dimensions,
+                (&compressed, gray, filter),
+                mask,
+            );
+            Some(image)
         } else {
-            image.color_space().device_rgb();
+            None
+        };
+        write_page(
+            &mut document,
+            page_ids[index],
+            tree,
+            ids.bump(),
+            page.size,
+            background,
+            image,
+        );
+        if document.len() > MAX_PDF_BYTES {
+            return Err("Exported PDF exceeds the 100 MiB limit.".into());
         }
-        if matches!(filter, Filter::FlateDecode) {
-            image
-                .decode_parms()
-                .predictor(Predictor::PngOptimum)
-                .colors(if gray { 1 } else { 3 })
-                .bits_per_component(8)
-                .columns(width);
-        }
-        image.finish();
-        let mut content = Content::new();
-        content.transform([
-            page.size.width,
-            0.0,
-            0.0,
-            page.size.height,
-            0.0,
-            0.0,
-        ]);
-        content.x_object(name);
-        document.stream(content_id, &content.finish());
         report(&mut progress, index + 1, pages.len(), PdfStage::Ready).await?;
     }
     Ok(document.finish())
+}
+
+fn raster_plan(
+    pages: &[ExportPage],
+    preserves_background: impl Fn(usize, &ExportPage) -> bool,
+) -> Result<Vec<Option<(u32, u32)>>, String> {
+    let mut total_pixels = 0_u64;
+    pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let preserved = preserves_background(index, page);
+            if preserved && page.annotations.is_empty() {
+                return Ok(None);
+            }
+            let (width, height) =
+                raster_size(page.size.width, page.size.height)
+                    .map_err(|error| error.to_string())?;
+            // Only flattened backgrounds spend the aggregate raster budget.
+            // A preserved page renders its annotation layer one at a time.
+            if !preserved {
+                total_pixels += u64::from(width) * u64::from(height);
+                if total_pixels > 200_000_000 {
+                    return Err(
+                        "Flattened PDF pages exceed 200 megapixels.".into()
+                    );
+                }
+            }
+            Ok(Some((width, height)))
+        })
+        .collect()
+}
+
+fn write_page(
+    document: &mut Pdf,
+    page: Ref,
+    tree: Ref,
+    stream: Ref,
+    size: PageSize,
+    background: Option<preserved::Background>,
+    image: Option<Ref>,
+) {
+    use pdf_writer::Finish as _;
+
+    let source_name = Name(b"Source");
+    let image_name = Name(b"Image");
+    let size = background.map_or(size, |source| source.size);
+    let mut output = document.page(page);
+    output.parent(tree).media_box(pdf_writer::Rect::new(
+        0.0,
+        0.0,
+        size.width,
+        size.height,
+    ));
+    output.contents(stream);
+    let mut content = Content::new();
+    {
+        let mut resources = output.resources();
+        let mut objects = resources.x_objects();
+        if let Some(source) = background {
+            objects.pair(source_name, source.object);
+            content
+                .save_state()
+                .transform([source.unit, 0.0, 0.0, source.unit, 0.0, 0.0])
+                .x_object(source_name)
+                .restore_state();
+        }
+        if let Some(image) = image {
+            objects.pair(image_name, image);
+            content.transform([size.width, 0.0, 0.0, size.height, 0.0, 0.0]);
+            content.x_object(image_name);
+        }
+    }
+    output.finish();
+    document.stream(stream, &content.finish());
+}
+
+fn write_image(
+    document: &mut Pdf,
+    id: Ref,
+    dimensions: (u32, u32),
+    (compressed, gray, filter): (&[u8], bool, Filter),
+    mask: Option<Ref>,
+) {
+    let width = i32::try_from(dimensions.0).expect("bounded raster width");
+    let mut image = document.image_xobject(id, compressed);
+    image
+        .width(width)
+        .height(i32::try_from(dimensions.1).expect("bounded raster height"))
+        .bits_per_component(8)
+        .filter(filter);
+    if gray {
+        image.color_space().device_gray();
+    } else {
+        image.color_space().device_rgb();
+    }
+    if matches!(filter, Filter::FlateDecode) {
+        image
+            .decode_parms()
+            .predictor(Predictor::PngOptimum)
+            .colors(if gray { 1 } else { 3 })
+            .bits_per_component(8)
+            .columns(width);
+    }
+    if let Some(mask) = mask {
+        image.s_mask(mask);
+    }
 }
 
 fn image_stream(
@@ -152,18 +286,39 @@ fn image_stream(
         samples.extend_from_slice(&pixel[..channels]);
     }
     drop(pixels);
-    let mut png = Vec::new();
     let color = if gray {
         image::ExtendedColorType::L8
     } else {
         image::ExtendedColorType::Rgb8
     };
+    let stream = png_stream(&samples, (width, height), color)?;
+    if !lossless {
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode(&samples, width, height, color)
+            .map_err(|error| {
+                format!("PDF image compression failed: {error}")
+            })?;
+        // Keep crisp line art lossless when it is smaller than JPEG.
+        if jpeg.len() < stream.len() {
+            return Ok((jpeg, gray, Filter::DctDecode));
+        }
+    }
+    Ok((stream, gray, Filter::FlateDecode))
+}
+
+fn png_stream(
+    samples: &[u8],
+    (width, height): (u32, u32),
+    color: image::ExtendedColorType,
+) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
     PngEncoder::new_with_quality(
         &mut png,
         CompressionType::Default,
         FilterType::Adaptive,
     )
-    .write_image(&samples, width, height, color)
+    .write_image(samples, width, height, color)
     .map_err(|error| format!("PDF image compression failed: {error}"))?;
     // Only parse our own PNG encoder output. Reuse its filtered image stream
     // directly: PDF supports PNG predictors, without decoding/recompressing.
@@ -182,20 +337,7 @@ fn image_stream(
         }
         chunks = rest;
     }
-    drop(png);
-    if !lossless {
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
-            .encode(&samples, width, height, color)
-            .map_err(|error| {
-                format!("PDF image compression failed: {error}")
-            })?;
-        // Keep crisp line art lossless when it is smaller than JPEG.
-        if jpeg.len() < stream.len() {
-            return Ok((jpeg, gray, Filter::DctDecode));
-        }
-    }
-    Ok((stream, gray, Filter::FlateDecode))
+    Ok(stream)
 }
 
 async fn report(
@@ -221,22 +363,39 @@ async fn new_renderer() -> Result<Renderer, String> {
     .ok_or_else(|| "PDF software renderer is unavailable.".into())
 }
 
+#[cfg(test)]
 fn rasterize(
     renderer: &mut Renderer,
     page: &ExportPage,
     dimensions: (u32, u32),
+) -> Result<Vec<u8>, String> {
+    draw_raster(renderer, page, dimensions, false)
+}
+
+fn draw_raster(
+    renderer: &mut Renderer,
+    page: &ExportPage,
+    dimensions: (u32, u32),
+    overlay: bool,
 ) -> Result<Vec<u8>, String> {
     // Draw in page points, just like the editor. DPI belongs to the output
     // transform, not font layout or underline thickness.
     let logical = iced::Size::new(page.size.width, page.size.height);
     let bounds = Rectangle::new(Point::ORIGIN, logical);
     renderer.reset(bounds);
-    let mut frame = canvas::Frame::new(renderer, logical);
-    frame.fill_rectangle(Point::ORIGIN, logical, Color::WHITE);
-    if let Some(image) = &page.image {
-        frame.draw_image(bounds, image);
+    if !overlay {
+        let mut frame = canvas::Frame::new(renderer, logical);
+        frame.fill_rectangle(Point::ORIGIN, logical, Color::WHITE);
+        let source = page
+            .source_pdf
+            .as_ref()
+            .map(render_pdf_source)
+            .transpose()?;
+        if let Some(image) = source.as_ref().or(page.image.as_ref()) {
+            frame.draw_image(bounds, image);
+        }
+        renderer.draw_geometry(frame.into_geometry());
     }
-    renderer.draw_geometry(frame.into_geometry());
     let view = fit_contain(
         page.size,
         Rect::new(0.0, 0.0, page.size.width, page.size.height),
@@ -255,7 +414,11 @@ fn rasterize(
     let pixels = renderer.screenshot(
         iced::Size::new(dimensions.0, dimensions.1),
         300.0 / 72.0,
-        Color::WHITE,
+        if overlay {
+            Color::TRANSPARENT
+        } else {
+            Color::WHITE
+        },
     );
     if pixels.len()
         != usize::try_from(
@@ -266,6 +429,21 @@ fn rasterize(
         return Err("PDF renderer returned an invalid page buffer.".into());
     }
     Ok(pixels)
+}
+
+fn render_pdf_source(source: &PdfSource) -> Result<Handle, String> {
+    let pdf = open_pdf(source.bytes.clone()).map_err(|e| e.to_string())?;
+    let mut pixels = raster_pdf_page_for_export(&pdf, source.page.page_index)
+        .map_err(|error| error.to_string())?;
+    if source.correction != PageCorrection::default() {
+        pixels = correct_image(&pixels, source.correction)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(Handle::from_rgba(
+        pixels.width(),
+        pixels.height(),
+        pixels.into_raw(),
+    ))
 }
 
 #[cfg(test)]

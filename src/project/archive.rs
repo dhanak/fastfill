@@ -11,14 +11,17 @@ use std::fmt::{self, Display, Formatter};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
+use uuid::Uuid;
 use zip::ZipArchive;
 use zip::read::{ArchiveOffset, Config};
 
 pub const MAXIMUM_MANIFEST_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAXIMUM_ARCHIVE_CONTENT_BYTES: u64 = 600 * 1024 * 1024;
-const MAXIMUM_ENTRIES: usize = 64;
-const MAXIMUM_DIRECTORY_BYTES: u64 =
-    MAXIMUM_ENTRIES as u64 * (46 + 3 * u16::MAX as u64);
+// One source entry per page, plus the manifest. Also allow early schema-v3
+// projects with one redundant preview per PDF page.
+const MAXIMUM_ENTRIES: usize = 2 * super::MAXIMUM_PAGES + 1;
+const MAXIMUM_DIRECTORY_BYTES: u64 = 16 * 1024 * 1024;
 const MAXIMUM_ARCHIVE_BYTES: u64 =
     MAXIMUM_ARCHIVE_CONTENT_BYTES + 16 * 1024 * 1024;
 
@@ -32,7 +35,12 @@ pub struct LoadedAsset {
 pub struct LoadedProject {
     pub project: Project,
     pub assets: BTreeMap<String, LoadedAsset>,
+    pub pdf_sources: PdfSources,
 }
+
+pub type PdfSources = BTreeMap<Uuid, Arc<Vec<u8>>>;
+
+pub(super) const MAXIMUM_PDF_BYTES: u64 = 100 * 1024 * 1024;
 
 impl LoadedProject {
     #[must_use]
@@ -139,8 +147,27 @@ where
         })?;
     validate_project(&project)?;
 
+    let mut pdf_sources = PdfSources::new();
+    for source in project.pages.iter().filter_map(|page| page.source_pdf) {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            pdf_sources.entry(source.document)
+        {
+            let name = pdf_entry(source.document);
+            let stored_name = entries.get(&name).ok_or_else(|| {
+                invalid(format!("Project PDF source is missing: {name}"))
+            })?;
+            let bytes = read_entry(
+                &mut archive,
+                stored_name,
+                MAXIMUM_PDF_BYTES,
+                "Project PDF source exceeds the 100 MiB limit.",
+            )?;
+            entry.insert(Arc::new(bytes));
+        }
+    }
+    validate_pdf_sources(&project, &pdf_sources)?;
     let mut assets = BTreeMap::new();
-    for page in &project.pages {
+    for page in project.pages.iter().filter(|p| p.source_pdf.is_none()) {
         let archive_name = format!("assets/{}", page.source_asset);
         let stored_name = entries.get(&archive_name).ok_or_else(|| {
             invalid(format!("Page asset is missing: {}", page.source_asset))
@@ -162,7 +189,52 @@ where
         assets.insert(page.source_asset.clone(), LoadedAsset { bytes, info });
     }
 
-    Ok(LoadedProject { project, assets })
+    Ok(LoadedProject {
+        project,
+        assets,
+        pdf_sources,
+    })
+}
+
+pub(super) fn pdf_entry(document: Uuid) -> String {
+    format!("pdf/{document}.pdf")
+}
+
+pub(super) fn validate_pdf_sources(
+    project: &Project,
+    sources: &PdfSources,
+) -> Result<(), ProjectLoadError> {
+    let mut counts = BTreeMap::new();
+    for source in project.pages.iter().filter_map(|page| page.source_pdf) {
+        let count = match counts.entry(source.document) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let bytes = sources
+                    .get(&source.document)
+                    .ok_or_else(|| invalid("Project PDF source is missing."))?;
+                *entry.insert(pdf_page_count(bytes)?)
+            }
+        };
+        if source.page_index >= count {
+            return Err(invalid("Project PDF page reference is invalid."));
+        }
+    }
+    if counts.len() != sources.len() {
+        return Err(invalid("Project has unreferenced PDF sources."));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "pdf-import")]
+fn pdf_page_count(bytes: &Arc<Vec<u8>>) -> Result<usize, ProjectLoadError> {
+    crate::pdf_import::open_pdf(bytes.clone())
+        .map(|pdf| pdf.pages().len())
+        .map_err(|error| invalid(format!("Project PDF source: {error}")))
+}
+
+#[cfg(not(feature = "pdf-import"))]
+fn pdf_page_count(_: &Arc<Vec<u8>>) -> Result<usize, ProjectLoadError> {
+    Err(invalid("PDF support is required to open this project."))
 }
 
 fn preflight_archive<R: Read + Seek>(
@@ -395,6 +467,12 @@ where
 fn valid_entry_name(name: &str) -> bool {
     if name == "project.json" {
         return true;
+    }
+    if let Some(stem) = name
+        .strip_prefix("pdf/")
+        .and_then(|asset| asset.strip_suffix(".pdf"))
+    {
+        return Uuid::parse_str(stem).is_ok_and(|id| pdf_entry(id) == name);
     }
     let Some(asset) = name.strip_prefix("assets/") else {
         return false;

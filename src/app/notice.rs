@@ -12,14 +12,6 @@ pub(super) struct Notice {
     shown: Instant,
 }
 
-pub(super) fn warning(state: &mut FastFill, message: String) {
-    state.notice = Some(Notice {
-        message,
-        error: false,
-        shown: Instant::now(),
-    });
-}
-
 pub(super) fn synchronize(state: &mut FastFill) {
     synchronize_at(state, Instant::now());
 }

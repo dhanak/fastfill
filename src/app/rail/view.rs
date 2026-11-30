@@ -260,11 +260,10 @@ fn draw_card(
         paper.size(),
         Color::WHITE.scale_alpha(opacity),
     );
-    if let Some(image) = &page.image {
+    if let Some(image) = page.thumbnail() {
         frame.draw_image(
             paper,
-            iced::advanced::image::Image::new(image.display_handle().clone())
-                .opacity(opacity),
+            iced::advanced::image::Image::new(image.clone()).opacity(opacity),
         );
     }
     // Basic shaping may pick the icon font when no system fonts are present.

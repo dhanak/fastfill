@@ -1,6 +1,6 @@
 use super::archive::{
     LoadedProject, MAXIMUM_ARCHIVE_CONTENT_BYTES, MAXIMUM_MANIFEST_BYTES,
-    ProjectLoadError, validate_asset,
+    ProjectLoadError, pdf_entry, validate_asset, validate_pdf_sources,
 };
 use super::validate::validate_project;
 use crate::image_input::{validate_image, validate_image_length};
@@ -58,7 +58,7 @@ impl From<ProjectLoadError> for ProjectSaveError {
     }
 }
 
-/// Validate and write a legacy schema-v1 compatible `.docscan` archive.
+/// Validate and write a `.docscan` archive.
 ///
 /// # Errors
 ///
@@ -84,6 +84,14 @@ where
         write_entry(
             &mut archive,
             &format!("assets/{name}"),
+            bytes,
+            CompressionMethod::Stored,
+        )?;
+    }
+    for (id, bytes) in &loaded.pdf_sources {
+        write_entry(
+            &mut archive,
+            &pdf_entry(*id),
             bytes,
             CompressionMethod::Stored,
         )?;
@@ -132,6 +140,7 @@ fn validate_contents(
     loaded: &LoadedProject,
 ) -> Result<ArchiveContents<'_>, ProjectSaveError> {
     validate_project(&loaded.project)?;
+    validate_pdf_sources(&loaded.project, &loaded.pdf_sources)?;
     let manifest = serde_json::to_vec(&loaded.project).map_err(|error| {
         invalid(format!("Could not serialize project manifest: {error}"))
     })?;
@@ -140,7 +149,12 @@ fn validate_contents(
     }
 
     let mut names = BTreeSet::new();
-    for page in &loaded.project.pages {
+    for page in loaded
+        .project
+        .pages
+        .iter()
+        .filter(|p| p.source_pdf.is_none())
+    {
         let asset = loaded.assets.get(&page.source_asset).ok_or_else(|| {
             invalid(format!("Page asset is missing: {}", page.source_asset))
         })?;
@@ -155,6 +169,9 @@ fn validate_contents(
     }
 
     let mut expanded = manifest.len() as u64;
+    for bytes in loaded.pdf_sources.values() {
+        expanded = expanded.saturating_add(bytes.len() as u64);
+    }
     let assets = names
         .into_iter()
         .map(|name| {
@@ -201,9 +218,10 @@ fn verify_read_back<R: Read + Seek>(
         .project
         .pages
         .iter()
+        .filter(|page| page.source_pdf.is_none())
         .map(|page| page.source_asset.as_str())
         .collect::<BTreeSet<_>>();
-    if archive.len() != names.len() + 1 {
+    if archive.len() != names.len() + expected.pdf_sources.len() + 1 {
         return Err(invalid("Saved project failed read-back validation."));
     }
     let manifest = serde_json::to_vec(&expected.project)
@@ -217,6 +235,9 @@ fn verify_read_back<R: Read + Seek>(
             &format!("assets/{name}"),
             &expected.assets[name].bytes,
         )?;
+    }
+    for (id, bytes) in &expected.pdf_sources {
+        verify_entry(&mut archive, &pdf_entry(*id), bytes)?;
     }
     Ok(())
 }

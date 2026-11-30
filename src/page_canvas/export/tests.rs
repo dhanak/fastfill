@@ -6,11 +6,130 @@ fn blank(size: PageSize) -> ExportPage {
     ExportPage::new(size, None, &Annotations::default())
 }
 
+fn rotated_pdf_fixture() -> Vec<u8> {
+    use pdf_writer::{Finish as _, Str};
+
+    let mut source = Pdf::new();
+    let [catalog, tree, page, stream, font] = [1, 2, 3, 4, 5].map(Ref::new);
+    source.catalog(catalog).pages(tree);
+    source.pages(tree).kids([page]).count(1);
+    let mut original = source.page(page);
+    original
+        .parent(tree)
+        .rotate(90)
+        .contents(stream)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, 180.0, 120.0))
+        .crop_box(pdf_writer::Rect::new(12.0, 10.0, 156.0, 82.0));
+    original.resources().fonts().pair(Name(b"F1"), font);
+    original.finish();
+    source.type1_font(font).base_font(Name(b"Helvetica"));
+    let mut content = Content::new();
+    content
+        .set_fill_rgb(0.0, 1.0, 0.0)
+        .rect(12.0, 10.0, 144.0, 36.0)
+        .fill_nonzero()
+        .set_fill_rgb(0.0, 0.0, 0.0)
+        .begin_text()
+        .set_font(Name(b"F1"), 12.0)
+        .next_line(40.0, 58.0)
+        .show(Str(b"Original form text"))
+        .end_text();
+    source.stream(stream, &content.finish());
+    source.finish()
+}
+
+#[test]
+fn preserved_pdf_keeps_rotated_content_and_places_annotations_above_it() {
+    let source = rotated_pdf_fixture();
+    let reference = PdfPageSource {
+        document: uuid::Uuid::new_v4(),
+        page_index: 0,
+    };
+    // Match the source's aspect in the editor, with a different point scale.
+    let size = PageSize::new(144.0, 288.0);
+    let mut annotations = Annotations::default();
+    annotations.set_tool(Tool::Rectangle);
+    annotations.set_color(AnnotationColor::Red);
+    annotations.set_filled(true);
+    annotations.begin(Pointer::Mouse, Point::new(30.0, 70.0), size);
+    annotations.finish(Pointer::Mouse, Point::new(90.0, 170.0), false);
+    let output = ExportPage::new(size, None, &annotations).with_pdf(
+        reference,
+        Arc::new(source.clone()),
+        PageCorrection::default(),
+    );
+    let output = iced::futures::executor::block_on(export_pdf(
+        vec![output],
+        false,
+        async |_, _, _| true,
+    ))
+    .unwrap();
+    let parsed = fastfill::pdf_import::open_pdf(output.clone()).unwrap();
+    assert_eq!(parsed.pages()[0].render_dimensions(), (72.0, 144.0));
+    let form = parsed.pages()[0]
+        .resources()
+        .get_x_object(&hayro_write::hayro_syntax::object::Name::new_unescaped(
+            b"Source",
+        ))
+        .unwrap();
+    assert!(
+        form.decoded()
+            .unwrap()
+            .windows(18)
+            .any(|text| text == b"Original form text")
+    );
+    assert!(output.len() < 35_000, "export has {} bytes", output.len());
+    let before = fastfill::pdf_import::import_pdf(source, 1, |_, _| true)
+        .unwrap()
+        .remove(0)
+        .pixels;
+    let after = fastfill::pdf_import::import_pdf(output, 1, |_, _| true)
+        .unwrap()
+        .remove(0)
+        .pixels;
+    assert_eq!(before.dimensions(), after.dimensions());
+    for (x, y) in [(20, 30), (240, 120), (275, 440)] {
+        assert_eq!(before.get_pixel(x, y), after.get_pixel(x, y));
+    }
+    let [r, g, b, a] = after.get_pixel(120, 180).0;
+    assert!(r > 180 && g < 50 && b < 50 && a == 255);
+}
+
+#[test]
+fn corrected_pdf_export_uses_source_without_a_cached_canvas_image() {
+    let corrected = blank(PageSize::new(144.0, 72.0)).with_pdf(
+        PdfPageSource {
+            document: uuid::Uuid::new_v4(),
+            page_index: 0,
+        },
+        Arc::new(rotated_pdf_fixture()),
+        PageCorrection {
+            rotation_quarter_turns: 1,
+            ..PageCorrection::default()
+        },
+    );
+    let output = iced::futures::executor::block_on(export_pdf(
+        vec![corrected],
+        false,
+        async |_, _, _| true,
+    ))
+    .unwrap();
+    let output = fastfill::pdf_import::import_pdf(output, 1, |_, _| true)
+        .unwrap()
+        .remove(0)
+        .pixels;
+    assert_eq!(output.dimensions(), (600, 300));
+    let [r, g, b, _] = output.get_pixel(300, 75).0;
+    assert!(g > 225 && r < 30 && b < 30);
+}
+
 #[test]
 fn export_preflights_the_entire_document_before_rendering() {
     for pages in [
         vec![],
-        (0..21).map(|_| blank(PageSize::new(72.0, 72.0))).collect(),
+        (0..=MAXIMUM_PAGES)
+            .map(|_| blank(PageSize::new(72.0, 72.0)))
+            .collect(),
         vec![blank(PageSize::new(72.0, f32::NAN))],
         vec![blank(PageSize::new(10_000.0, 10_000.0))],
         (0..12)
@@ -292,6 +411,10 @@ fn compact_export_uses_high_quality_jpeg_for_scans_and_png_for_line_art() {
 fn real_document_export_size_and_timing() {
     let path = std::env::var_os("FASTFILL_PDF_INPUT").expect("PDF input path");
     let original = std::fs::read(path).unwrap();
+    if std::env::var_os("FASTFILL_PDF_PRESERVED_ONLY").is_some() {
+        probe_preserved_export(&Arc::new(original));
+        return;
+    }
     let started = std::time::Instant::now();
     let pages =
         fastfill::pdf_import::import_pdf(original.clone(), 20, |_, _| true)
@@ -322,6 +445,7 @@ fn real_document_export_size_and_timing() {
             size: page.size,
             image: page.image.clone(),
             annotations: page.annotations.clone(),
+            source_pdf: None,
         })
         .collect();
     let started = std::time::Instant::now();
@@ -357,6 +481,43 @@ fn real_document_export_size_and_timing() {
             .write_all(&pdf)
             .unwrap();
     }
+}
+
+fn probe_preserved_export(source: &Arc<Vec<u8>>) {
+    use hayro_write::hayro_syntax::object::Name;
+    let original = fastfill::pdf_import::open_pdf(source.clone()).unwrap();
+    let document = uuid::Uuid::new_v4();
+    let pages = original
+        .pages()
+        .iter()
+        .enumerate()
+        .map(|(page_index, page)| {
+            let (width, height) = page.render_dimensions();
+            blank(PageSize::new(612.0, 612.0 * height / width)).with_pdf(
+                PdfPageSource {
+                    document,
+                    page_index,
+                },
+                source.clone(),
+                PageCorrection::default(),
+            )
+        })
+        .collect();
+    let output = iced::futures::executor::block_on(export_pdf(
+        pages,
+        false,
+        async |_, _, _| true,
+    ))
+    .unwrap();
+    let size = output.len();
+    let result = fastfill::pdf_import::open_pdf(output).unwrap();
+    assert_eq!(original.pages().len(), result.pages().len());
+    assert!(result.pages().iter().all(|page| {
+        page.resources()
+            .get_x_object(&Name::new_unescaped(b"Source"))
+            .is_some()
+    }));
+    eprintln!("original={} preserved={size}", source.len());
 }
 
 #[test]

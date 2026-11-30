@@ -190,7 +190,7 @@ fn schema_v2_round_trips_brightness_without_changing_v1_output() {
 fn schemas_and_brightness_are_validated_before_decoding_assets() {
     for (version, brightness, message) in [
         (0, 0, "schema is unsupported"),
-        (3, 0, "newer FastFill"),
+        (4, 0, "newer FastFill"),
         (1, 10, "Brightness requires schema-v2"),
         (2, -101, "between -100 and 100"),
         (2, 101, "between -100 and 100"),
@@ -244,7 +244,7 @@ fn rejects_unsafe_duplicate_and_unknown_archive_data() {
 #[test]
 fn rejects_raw_duplicates_and_inconsistent_local_headers() {
     assert_invalid(repeated_manifest_headers(2), "duplicate file names");
-    assert_invalid(repeated_manifest_headers(64), "too many files");
+    assert_invalid(repeated_manifest_headers(201), "too many files");
 
     let mut bytes = archive_with_manifest(
         &valid_manifest(),
@@ -257,7 +257,7 @@ fn rejects_raw_duplicates_and_inconsistent_local_headers() {
 #[test]
 fn bounds_metadata_before_constructing_the_zip_archive() {
     for (count, directory_bytes, expected) in [
-        (65_u16, 0_u32, "too many files"),
+        (202_u16, 0_u32, "too many files"),
         (2, u32::MAX - 1, "directory is too large"),
     ] {
         let mut bytes = archive_with_manifest(
@@ -295,7 +295,7 @@ fn bounds_metadata_before_constructing_the_zip_archive() {
 fn accepts_bounded_zip64_and_rejects_excessive_zip64_metadata() {
     let bytes = zip64_archive(2);
     assert!(load_archive(Cursor::new(bytes)).is_ok());
-    assert_invalid(zip64_archive(65), "too many files");
+    assert_invalid(zip64_archive(202), "too many files");
     assert_invalid(zip64_archive(u64::MAX), "too many files");
 
     let mut bytes = zip64_archive(2);
@@ -391,7 +391,7 @@ fn rejects_duplicate_ids_model_limits_and_unusable_transforms() {
     too_many_pages["pages"] = Value::Array(vec![page; 21]);
     assert_invalid(
         archive_with_manifest(&too_many_pages, &[("assets/page.png", PNG_1X1)]),
-        "at most 20 pages",
+        "at most 20 image or blank pages",
     );
 
     let mut long_text = valid_manifest();

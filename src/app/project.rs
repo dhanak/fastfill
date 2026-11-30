@@ -106,7 +106,7 @@ impl ProjectSession {
                 self.name != DEFAULT_NAME
                     || self.header.title != DEFAULT_TITLE
                     || pages.iter().any(|page| {
-                        page.image.is_some() || !page.annotations.is_empty()
+                        page.has_source() || !page.annotations.is_empty()
                     })
             },
             |(identity, title, name)| {
@@ -291,13 +291,21 @@ impl FastFill {
         if project.pages.iter().any(|page| page.brightness != 0) {
             project.schema_version = project.schema_version.max(2);
         }
+        if !self.pages.pdf_sources.is_empty() {
+            project.schema_version = project.schema_version.max(3);
+        }
         Ok(SaveSnapshot {
             project,
+            pdf_sources: self.pages.pdf_sources.clone(),
             images: self
                 .pages
                 .iter()
                 .map(|page| {
-                    page.image.as_ref().map(|image| image.handle.clone())
+                    if page.metadata.source_pdf.is_some() {
+                        None
+                    } else {
+                        page.image.as_ref().map(|image| image.handle.clone())
+                    }
                 })
                 .collect(),
         })

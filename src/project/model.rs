@@ -338,6 +338,8 @@ pub struct ProjectPage {
     pub source_asset: String,
     pub source_pixel_width: i32,
     pub source_pixel_height: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_pdf: Option<PdfPageSource>,
     #[serde(default)]
     pub crop: CropQuad,
     #[serde(default)]
@@ -348,6 +350,13 @@ pub struct ProjectPage {
     pub brightness: i32,
     #[serde(default)]
     pub annotations: Vec<ProjectAnnotation>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PdfPageSource {
+    pub document: Uuid,
+    pub page_index: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

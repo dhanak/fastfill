@@ -39,7 +39,7 @@ fn live_instances_are_isolated_and_abandoned_snapshots_are_claimed_once() {
     assert!(opened.path.is_none());
     assert_eq!(opened.name, "Recovered project.docscan");
     assert_eq!(opened.project.pages[0].annotations.len(), 1);
-    assert!(opened.images[0].display.is_some());
+    assert!(opened.images[0].as_ref().unwrap().display.is_some());
 }
 
 #[test]

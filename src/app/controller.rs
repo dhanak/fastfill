@@ -250,6 +250,13 @@ impl FastFill {
 }
 
 pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
+    if let Message::PdfPreviewReady(id, ref result) = message {
+        super::pdf_preview::finish(state, id, result);
+        return Task::batch([
+            super::pdf_preview::schedule(state),
+            super::snap::synchronize(state),
+        ]);
+    }
     if super::notice::update(state, &message) {
         return Task::none();
     }
@@ -272,7 +279,7 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
         state.status_is_error = true;
     }
     super::notice::synchronize(state);
-    task
+    Task::batch([task, super::pdf_preview::schedule(state)])
 }
 
 fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
@@ -529,7 +536,9 @@ fn draw_pressed(
     point: PagePoint,
     scale: f32,
 ) -> Task<Message> {
-    if state.image_picker != ImagePicker::Idle {
+    if state.image_picker != ImagePicker::Idle
+        || super::pdf_preview::waiting(state)
+    {
         return Task::none();
     }
     state.accept_text();

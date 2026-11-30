@@ -3,7 +3,7 @@
 use crate::picker::ImportedImage;
 use fastfill::correction::{PageCorrection, correct_image};
 use fastfill::project::{
-    LoadedAsset, LoadedProject, Project, decode_editor_page,
+    LoadedAsset, LoadedProject, PdfSources, Project, decode_editor_page,
     load_archive_with_images,
 };
 use iced::widget::image::Handle;
@@ -18,7 +18,8 @@ mod tests;
 #[derive(Debug)]
 pub(crate) struct OpenedProject {
     pub(super) project: Project,
-    pub(super) images: Vec<ImportedImage>,
+    pub(super) images: Vec<Option<ImportedImage>>,
+    pub(super) pdf_sources: PdfSources,
     pub(super) path: Option<PathBuf>,
     pub(super) name: String,
 }
@@ -27,6 +28,7 @@ pub(crate) struct OpenedProject {
 pub(crate) struct SaveSnapshot {
     pub(super) project: Project,
     pub(super) images: Vec<Option<Handle>>,
+    pub(super) pdf_sources: PdfSources,
 }
 
 #[derive(Clone, Debug)]
@@ -66,15 +68,20 @@ pub(super) fn prepare_opened(
             decode_editor_page(page).map_err(|error| {
                 format!("Page {} cannot be edited yet: {error}", index + 1)
             })?;
+            if page.source_pdf.is_some() {
+                return Ok(None);
+            }
             images
                 .get(&page.source_asset)
                 .cloned()
+                .map(Some)
                 .ok_or_else(|| "Page image is missing.".into())
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(OpenedProject {
         project: loaded.project,
         images: pages,
+        pdf_sources: loaded.pdf_sources,
         path,
         name,
     })
@@ -161,6 +168,9 @@ pub(super) fn decode_project(
         .zip(&mut opened.images)
         .enumerate()
     {
+        let Some(image) = image else {
+            continue;
+        };
         let source = pixels
             .get(&page.source_asset)
             .ok_or("Page image pixels are missing.")?;
@@ -202,6 +212,9 @@ pub(super) fn encode_snapshot(
     }
     let mut assets = BTreeMap::new();
     for (page, handle) in snapshot.project.pages.iter().zip(snapshot.images) {
+        if page.source_pdf.is_some() {
+            continue;
+        }
         if assets.contains_key(&page.source_asset) {
             continue;
         }
@@ -214,6 +227,7 @@ pub(super) fn encode_snapshot(
     Ok(LoadedProject {
         project: snapshot.project,
         assets,
+        pdf_sources: snapshot.pdf_sources,
     })
 }
 

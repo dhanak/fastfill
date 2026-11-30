@@ -7,16 +7,17 @@ use fastfill::geometry::Size;
 use fastfill::image_input::ImageFormatKind;
 use fastfill::project::{
     CropQuad, MAXIMUM_ARCHIVE_CONTENT_BYTES, MAXIMUM_MANIFEST_BYTES,
-    MAXIMUM_PROJECT_PIXELS, PageFilterSettings, Project, ProjectPage,
+    MAXIMUM_PAGES, MAXIMUM_PROJECT_PIXELS, MAXIMUM_RASTER_PAGES,
+    PageFilterSettings, PdfPageSource, PdfSources, Project, ProjectPage,
     decode_editor_page, editor_page_size, manifest_size,
 };
 use iced::Task;
-use std::collections::BTreeMap;
+use iced::widget::image::Handle;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use uuid::Uuid;
 
 mod correction;
-
-pub(super) const MAXIMUM_PAGES: usize = 20;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,8 @@ pub(super) struct EditorPage {
     pub(super) annotations: Annotations,
     pub(super) metadata: ProjectPage,
     pub(super) size: Size,
+    pub(super) pdf_thumbnail: Option<Result<Handle, String>>,
+    pub(super) pdf_preview_error: Option<String>,
     versions: BTreeMap<u64, correction::PageVersion>,
     asset_bytes: std::cell::OnceCell<u64>,
 }
@@ -38,6 +41,8 @@ impl Default for EditorPage {
             annotations: Annotations::default(),
             metadata: page_metadata(794, 1_123, "png"),
             size: super::DEFAULT_PAGE,
+            pdf_thumbnail: None,
+            pdf_preview_error: None,
             versions: BTreeMap::new(),
             asset_bytes: std::cell::OnceCell::new(),
         }
@@ -58,12 +63,17 @@ impl EditorPage {
             annotations: Annotations::default(),
             metadata,
             size,
+            pdf_thumbnail: None,
+            pdf_preview_error: None,
             versions: BTreeMap::new(),
             asset_bytes: std::cell::OnceCell::new(),
         }
     }
 
     fn encoded_bytes(&self) -> u64 {
+        if self.metadata.source_pdf.is_some() {
+            return 0;
+        }
         *self.asset_bytes.get_or_init(|| {
             if let Some(image) = &self.image
                 && let iced::widget::image::Handle::Bytes(_, bytes) =
@@ -78,6 +88,18 @@ impl EditorPage {
             .map_or(u64::MAX, |bytes| bytes.len() as u64)
         })
     }
+
+    pub(super) fn has_source(&self) -> bool {
+        self.metadata.source_pdf.is_some() || self.image.is_some()
+    }
+
+    pub(super) fn thumbnail(&self) -> Option<&Handle> {
+        if let Some(Ok(thumbnail)) = &self.pdf_thumbnail {
+            Some(thumbnail)
+        } else {
+            self.image.as_ref().map(ImportedImage::display_handle)
+        }
+    }
 }
 
 fn page_metadata(width: u32, height: u32, extension: &str) -> ProjectPage {
@@ -88,6 +110,7 @@ fn page_metadata(width: u32, height: u32, extension: &str) -> ProjectPage {
         source_pixel_width: i32::try_from(width).expect("bounded image width"),
         source_pixel_height: i32::try_from(height)
             .expect("bounded image height"),
+        source_pdf: None,
         crop: CropQuad::default(),
         rotation_quarter_turns: 0,
         filter: PageFilterSettings::default(),
@@ -108,6 +131,7 @@ fn display_pixels(metadata: &ProjectPage) -> u64 {
 #[derive(Debug)]
 pub(super) struct Pages {
     items: Vec<EditorPage>,
+    pub(super) pdf_sources: PdfSources,
     active: usize,
     header_bytes: u64,
     import_error: &'static str,
@@ -117,6 +141,7 @@ impl Default for Pages {
     fn default() -> Self {
         Self {
             items: vec![EditorPage::default()],
+            pdf_sources: PdfSources::new(),
             active: 0,
             // Controller supplies the actual header before processing input.
             header_bytes: 512,
@@ -146,12 +171,14 @@ impl Pages {
             .zip(&opened.images)
             .map(|(metadata, image)| {
                 Ok(EditorPage {
-                    image: Some(image.clone()),
+                    image: image.clone(),
                     annotations: decode_editor_page(metadata)
                         .map_err(|error| error.to_string())?,
                     size: editor_page_size(metadata)
                         .map_err(|error| error.to_string())?,
                     metadata: metadata.clone(),
+                    pdf_thumbnail: None,
+                    pdf_preview_error: None,
                     versions: BTreeMap::new(),
                     asset_bytes: std::cell::OnceCell::new(),
                 })
@@ -162,6 +189,7 @@ impl Pages {
         }
         Ok(Self {
             items,
+            pdf_sources: opened.pdf_sources.clone(),
             ..Self::default()
         })
     }
@@ -176,6 +204,10 @@ impl Pages {
         &mut self.items[self.active]
     }
 
+    pub(super) fn by_id_mut(&mut self, id: Uuid) -> Option<&mut EditorPage> {
+        self.items.iter_mut().find(|page| page.metadata.id == id)
+    }
+
     pub(super) fn len(&self) -> usize {
         self.items.len()
     }
@@ -186,11 +218,17 @@ impl Pages {
 
     pub(super) fn can_add(&self) -> bool {
         self.items.len() < MAXIMUM_PAGES
+            && self
+                .items
+                .iter()
+                .filter(|p| p.metadata.source_pdf.is_none())
+                .count()
+                < MAXIMUM_RASTER_PAGES
     }
 
     pub(super) fn empty_starter(&self) -> bool {
         self.items.len() == 1
-            && self.current().image.is_none()
+            && !self.current().has_source()
             && self.current().annotations.is_empty()
     }
 
@@ -203,6 +241,7 @@ impl Pages {
             .iter()
             .enumerate()
             .filter(|(index, _)| !excluding_current || *index != self.active)
+            .filter(|(_, page)| page.metadata.source_pdf.is_none())
             .fold((0, 0), |(source, display), (_, page)| {
                 let metadata = &page.metadata;
                 let width = u32::try_from(metadata.source_pixel_width).unwrap();
@@ -219,12 +258,14 @@ impl Pages {
         &self,
         pages: &[EditorPage],
         replacing_current: bool,
+        new_pdf_bytes: u64,
     ) -> Result<(), &'static str> {
         let added = pages
             .iter()
+            .filter(|page| page.metadata.source_pdf.is_none())
             .map(|page| {
-                let image = page.image.as_ref().unwrap();
-                u64::from(image.info.width) * u64::from(image.info.height)
+                u64::try_from(page.metadata.source_pixel_width).unwrap()
+                    * u64::try_from(page.metadata.source_pixel_height).unwrap()
             })
             .sum::<u64>();
         if added > self.remaining_pixel_budget(replacing_current) {
@@ -237,8 +278,13 @@ impl Pages {
             .filter(|(i, _)| !replacing_current || *i != self.active)
             .map(|(_, page)| page);
         let mut manifest = self.header_bytes;
-        let mut assets = 0_u64;
+        let mut assets = new_pdf_bytes;
+        let mut counted_pdfs = BTreeSet::new();
+        let mut raster_pages = 0;
         for page in kept.chain(pages) {
+            if page.metadata.source_pdf.is_none() {
+                raster_pages += 1;
+            }
             let bytes = if page.annotations.reserved_storage_bytes() == 0 {
                 serde_json::to_vec(&page.metadata)
                     .map_err(|_| "Could not measure project metadata.")?
@@ -249,20 +295,39 @@ impl Pages {
             // Reserve one comma per page, including the first, conservatively.
             manifest = manifest.saturating_add(bytes + 1);
             assets = assets.saturating_add(page.encoded_bytes());
+            if let Some(source) = page.metadata.source_pdf
+                && counted_pdfs.insert(source.document)
+                && let Some(bytes) = self.pdf_sources.get(&source.document)
+            {
+                assets = assets.saturating_add(bytes.len() as u64);
+            }
+        }
+        if raster_pages > MAXIMUM_RASTER_PAGES {
+            return Err(
+                "A project may contain at most 20 image or blank pages.",
+            );
         }
         if manifest > MAXIMUM_MANIFEST_BYTES {
             return Err("Project manifest exceeds the 5 MiB limit.");
         }
         if manifest.saturating_add(assets) > MAXIMUM_ARCHIVE_CONTENT_BYTES {
-            return Err(
-                "Project images and metadata exceed the 600 MiB storage limit.",
-            );
+            return Err("Project exceeds the 600 MiB storage limit.");
         }
         Ok(())
     }
 
     pub(super) fn import_error(&self) -> &'static str {
         self.import_error
+    }
+
+    fn encoded_bytes(&self) -> u64 {
+        self.items.iter().fold(
+            self.pdf_sources
+                .values()
+                .map(|bytes| bytes.len() as u64)
+                .sum(),
+            |total, page| total.saturating_add(page.encoded_bytes()),
+        )
     }
 
     pub(super) fn check_header(
@@ -280,9 +345,7 @@ impl Pages {
         if manifest > MAXIMUM_MANIFEST_BYTES {
             return Err("Project manifest exceeds the 5 MiB limit.");
         }
-        let assets = self.items.iter().fold(0_u64, |total, page| {
-            total.saturating_add(page.encoded_bytes())
-        });
+        let assets = self.encoded_bytes();
         if manifest.saturating_add(assets) > MAXIMUM_ARCHIVE_CONTENT_BYTES {
             return Err("Project exceeds the 600 MiB storage limit.");
         }
@@ -307,9 +370,7 @@ impl Pages {
             .iter()
             .map(|page| page.annotations.reserved_storage_bytes() + 1)
             .sum();
-        let assets = self.items.iter().fold(0_u64, |total, page| {
-            total.saturating_add(page.encoded_bytes())
-        });
+        let assets = self.encoded_bytes();
         let available = MAXIMUM_MANIFEST_BYTES
             .min(MAXIMUM_ARCHIVE_CONTENT_BYTES.saturating_sub(assets))
             .saturating_sub(self.header_bytes);
@@ -343,33 +404,79 @@ impl Pages {
     }
 
     pub(super) fn fits_correction(&self, width: u32, height: u32) -> bool {
+        if self.current().metadata.source_pdf.is_some() {
+            return true;
+        }
         let (_, display) = self.pixel_totals(true);
         let reserved = self.current().reserved_pixels();
         display + reserved.max(u64::from(width) * u64::from(height))
             <= MAXIMUM_PROJECT_PIXELS
     }
 
+    #[cfg(test)]
     pub(super) fn import_images(&mut self, images: &[ImportedImage]) -> bool {
-        if images.is_empty() || images.len() > self.pdf_capacity() {
-            self.import_error = "A project may contain at most 20 pages.";
+        let pages =
+            images.iter().cloned().map(EditorPage::from_image).collect();
+        self.insert_pages(pages, None)
+    }
+
+    pub(super) fn import_pdf(
+        &mut self,
+        previews: &[super::pdf::PreparedPage],
+        bytes: &Arc<Vec<u8>>,
+    ) -> bool {
+        let document = Uuid::new_v4();
+        let pages = previews
+            .iter()
+            .enumerate()
+            .map(|(page_index, preview)| {
+                let (width, height) = preview.dimensions;
+                let mut metadata = page_metadata(width, height, "png");
+                metadata.source_pdf = Some(PdfPageSource {
+                    document,
+                    page_index,
+                });
+                let size = editor_page_size(&metadata)
+                    .expect("validated PDF preview dimensions");
+                EditorPage {
+                    metadata,
+                    size,
+                    pdf_thumbnail: Some(Ok(preview.thumbnail.clone())),
+                    ..EditorPage::default()
+                }
+            })
+            .collect();
+        self.insert_pages(pages, Some((document, bytes)))
+    }
+
+    fn insert_pages(
+        &mut self,
+        mut pages: Vec<EditorPage>,
+        pdf: Option<(Uuid, &Arc<Vec<u8>>)>,
+    ) -> bool {
+        if pages.is_empty() || pages.len() > self.pdf_capacity() {
+            self.import_error = "A project may contain at most 100 pages.";
             return false;
         }
         let settings = self.current().annotations.settings();
-        let pages = images.iter().cloned().map(|image| {
-            let mut page = EditorPage::from_image(image);
+        for page in &mut pages {
             page.annotations.apply_settings(&settings);
-            page
-        });
-        // Stage before changing the document; preserve every existing page.
-        let pages = pages.collect::<Vec<_>>();
-        if let Err(error) = self.check_images(&pages, self.empty_starter()) {
+        }
+        let extra = pdf.map_or(0, |(_, bytes)| bytes.len() as u64);
+        if let Err(error) =
+            self.check_images(&pages, self.empty_starter(), extra)
+        {
             self.import_error = error;
             return false;
+        }
+        if let Some((document, bytes)) = pdf {
+            self.pdf_sources.insert(document, bytes.clone());
         }
         if self.empty_starter() {
             self.items = pages;
             self.active = 0;
         } else {
+            self.evict_pdf_image();
             self.active += 1;
             self.items.splice(self.active..self.active, pages);
         }
@@ -378,7 +485,8 @@ impl Pages {
 
     pub(super) fn add_image(&mut self, image: ImportedImage) -> bool {
         if !self.can_add() {
-            self.import_error = "A project may contain at most 20 pages.";
+            self.import_error =
+                "Project page limit reached (100 total, 20 image or blank).";
             return false;
         }
         if self.empty_starter() {
@@ -389,11 +497,12 @@ impl Pages {
         let mut page = EditorPage::from_image(image);
         page.annotations.apply_settings(&settings);
         if let Err(error) =
-            self.check_images(std::slice::from_ref(&page), false)
+            self.check_images(std::slice::from_ref(&page), false, 0)
         {
             self.import_error = error;
             return false;
         }
+        self.evict_pdf_image();
         self.active += 1;
         self.items.insert(self.active, page);
         true
@@ -403,12 +512,14 @@ impl Pages {
         let settings = self.current().annotations.settings();
         let mut page = EditorPage::from_image(image);
         page.annotations.apply_settings(&settings);
-        if let Err(error) = self.check_images(std::slice::from_ref(&page), true)
+        if let Err(error) =
+            self.check_images(std::slice::from_ref(&page), true, 0)
         {
             self.import_error = error;
             return false;
         }
         self.items[self.active] = page;
+        self.prune_pdf_sources();
         true
     }
 
@@ -417,9 +528,17 @@ impl Pages {
             return false;
         }
         let settings = self.current().annotations.settings();
+        self.evict_pdf_image();
         self.active = index;
+        self.current_mut().pdf_preview_error = None;
         self.current_mut().annotations.apply_settings(&settings);
         true
+    }
+
+    fn evict_pdf_image(&mut self) {
+        if self.current().metadata.source_pdf.is_some() {
+            self.current_mut().image = None;
+        }
     }
 
     pub(super) fn move_active_to(&mut self, index: usize) -> bool {
@@ -440,7 +559,16 @@ impl Pages {
             self.items.remove(self.active);
             self.active = self.active.min(self.items.len() - 1);
         }
+        self.prune_pdf_sources();
         self.current_mut().annotations.apply_settings(&settings);
+    }
+
+    fn prune_pdf_sources(&mut self) {
+        self.pdf_sources.retain(|id, _| {
+            self.items.iter().any(|page| {
+                page.metadata.source_pdf.is_some_and(|s| s.document == *id)
+            })
+        });
     }
 
     #[cfg(test)]
@@ -459,7 +587,7 @@ impl FastFill {
         self.accept_text();
         self.cancel_interaction();
         if self.pages.len() == 1
-            && self.image().is_none()
+            && !self.pages.current().has_source()
             && !self.annotations().is_empty()
         {
             self.image_picker = ImagePicker::ConfirmReplace;
@@ -531,7 +659,8 @@ impl FastFill {
     }
 
     fn page_limit_error(&mut self) {
-        self.status = "A project may contain at most 20 pages.".into();
+        self.status =
+            "Project page limit reached (100 total, 20 image or blank).".into();
         self.status_is_error = true;
     }
 

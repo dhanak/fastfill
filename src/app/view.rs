@@ -140,7 +140,7 @@ fn status_slot(state: &FastFill, width: f32) -> Element<'static, Message> {
         return Space::new().width(Fill).into();
     }
     let status = if state.status.is_empty() || state.status_is_error {
-        if state.image().is_some() {
+        if state.pages.current().has_source() {
             "Ready".to_owned()
         } else {
             "Add an image, import a PDF, or draw on the blank page.".to_owned()
@@ -295,6 +295,8 @@ pub(super) fn view(state: &FastFill) -> Element<'_, Message> {
 pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
     responsive(move |available| {
         let page_size = page_size(state);
+        let active = state.pages.current();
+        let waiting = super::pdf_preview::waiting(state);
         let page = PageCanvas {
             image: state.image(),
             navigation: state.navigation,
@@ -308,6 +310,7 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
                 && !state.confirm_delete_page
                 && !state.show_shortcuts
                 && !state.palette.open
+                && !waiting
                 && state.dragged_page.is_none(),
             modifiers: state.modifiers,
             layer: CanvasLayer::Overlay,
@@ -333,6 +336,16 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
             layers = layers.push(canvas(annotation).width(Fill).height(Fill));
         }
         layers = layers.push(canvas(page).width(Fill).height(Fill));
+        if waiting {
+            let label = active.pdf_preview_error.as_ref().map_or_else(
+                || "Rendering PDF page…".into(),
+                |error| format!("Could not preview PDF page: {error}"),
+            );
+            let label = container(text(label).size(15))
+                .padding(12)
+                .style(container::rounded_box);
+            layers = layers.push(container(label).center(Fill));
+        }
         if let Some((_, bounds, format, _)) = state.annotations().text_edit()
             && let Some(view) =
                 state.navigation.view(page_size, page_viewport(available))
