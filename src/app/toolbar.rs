@@ -147,14 +147,21 @@ fn options(state: &FastFill) -> Element<'_, Message> {
         state,
         false,
         CONTROL_HEIGHT,
+        COLORS.len(),
     )))
 }
 
 pub(super) fn phone_options(
     state: &FastFill,
     height: f32,
+    width: f32,
 ) -> Vec<Element<'static, Message>> {
-    let mut options = panel::properties(state, true, height);
+    let color_columns = if width >= 6.0 * height + 5.0 * CONTROL_GAP {
+        6
+    } else {
+        3
+    };
+    let mut options = panel::properties(state, true, height, color_columns);
     if state.annotations().has_selection() {
         let [back, front, delete, clear] = actions(state, Fill, false, height);
         options.push(row![back, front].spacing(CONTROL_GAP).into());

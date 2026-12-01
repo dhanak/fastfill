@@ -147,6 +147,36 @@ fn swipe_over_thumbnail_scrolls_then_tap_selects_a_new_page() {
 }
 
 #[test]
+fn text_style_fits_a_short_portrait_sheet_and_scrolls_in_landscape() {
+    let mut state = FastFill::default();
+    let point = PagePoint::new(90.0, 70.0);
+    let _ = update(&mut state, Message::SetTool(Tool::Text));
+    let _ =
+        update(&mut state, Message::DrawPressed(Pointer::Mouse, point, 1.0));
+    state.edit_text(iced::widget::text_editor::Action::Edit(
+        iced::widget::text_editor::Edit::Insert('A'),
+    ));
+    state.accept_text();
+    assert!(state.annotations().has_selection());
+
+    let renderer = renderer();
+    for (window, scrolls) in [
+        (Size::new(360.0, 560.0), false),
+        (Size::new(640.0, 300.0), true),
+    ] {
+        let mut sheet = sheet_view(&state, window, Sheet::Style);
+        let (_, node) = layout(&mut sheet, &renderer, window);
+        let [_, panel] = node.children() else {
+            panic!("expected scrim and panel");
+        };
+        let column = &panel.children()[0].children()[0];
+        let scroll = &column.children()[1];
+        let content = &scroll.children()[0];
+        assert_eq!(content.size().height > scroll.size().height, scrolls);
+    }
+}
+
+#[test]
 fn sheets_preserve_text_and_a_dismiss_tap_does_not_draw() {
     let mut state = FastFill::default();
     let size = Size::new(390.0, 844.0);
@@ -172,7 +202,7 @@ fn sheets_preserve_text_and_a_dismiss_tap_does_not_draw() {
         &mut tree,
         &node,
         &renderer,
-        Point::new(12.0, 320.0),
+        Point::new(12.0, size.height - 12.0),
         true,
     );
     assert!(panel_margin.is_empty());

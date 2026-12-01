@@ -345,6 +345,7 @@ fn sheet_view(
     sheet: Sheet,
 ) -> Element<'_, Message> {
     let close = Message::Phone(Event::Close);
+    let width = (window.width - 16.0).min(520.0);
     let (title, body) = match sheet {
         Sheet::Pages { columns } => ("Pages", page_grid(state, columns)),
         Sheet::Add => ("Add page", page_actions(state, true)),
@@ -354,10 +355,13 @@ fn sheet_view(
             "Style",
             list(
                 Column::with_children(super::toolbar::phone_options(
-                    state, CONTROL,
+                    state,
+                    CONTROL,
+                    width - 16.0,
                 ))
                 .spacing(GRID_GAP),
             )
+            .height(Shrink)
             .into(),
         ),
     };
@@ -381,12 +385,20 @@ fn sheet_view(
         .align_y(iced::Alignment::Center);
     let height = if window.height <= 500.0 {
         window.height - 16.0
+    } else if sheet == Sheet::Style {
+        (window.height - HEADER_HEIGHT - 8.0).min(620.0)
     } else {
         (window.height * 0.72).min(520.0)
-    };
+    }
+    .max(1.0);
     let panel = container(column![heading, body].spacing(GRID_GAP))
-        .width((window.width - 16.0).min(520.0))
-        .height(height.max(1.0))
+        .width(width)
+        .max_height(height)
+        .height(if sheet == Sheet::Style {
+            Shrink
+        } else {
+            height.into()
+        })
         .padding(8)
         .style(container::bordered_box);
     let panel = container(opaque(panel))

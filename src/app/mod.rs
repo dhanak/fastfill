@@ -34,6 +34,8 @@ mod view;
 mod web_camera;
 #[cfg(target_arch = "wasm32")]
 mod web_clipboard;
+#[cfg(target_arch = "wasm32")]
+mod web_text;
 
 #[cfg(test)]
 use crate::page_canvas::CanvasState;
@@ -106,6 +108,8 @@ struct FastFill {
     camera: camera::CameraScreen,
     #[cfg(target_arch = "wasm32")]
     browser_camera: Option<u64>,
+    #[cfg(target_arch = "wasm32")]
+    browser_text: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     recovery: recovery::Recovery,
     #[cfg(not(target_arch = "wasm32"))]
@@ -144,6 +148,8 @@ enum ImagePicker {
 pub(crate) enum Message {
     #[cfg(target_arch = "wasm32")]
     BrowserClipboard(web_clipboard::Event),
+    #[cfg(target_arch = "wasm32")]
+    BrowserText(u64, web_text::Event),
     SystemThemeChanged(iced::theme::Mode),
     DismissNotice,
     NoticeTick(iced::time::Instant),

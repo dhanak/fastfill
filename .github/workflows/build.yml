@@ -63,11 +63,11 @@ jobs:
       - name: Test browser download adapter
         if: runner.os == 'Linux'
         run: node web/download.test.mjs
-      - name: Test browser canvas, camera, clipboard and progress adapters
+      - name: Test browser adapters
         if: runner.os == 'Linux'
         run: >-
           node --test web/camera.test.mjs web/clipboard.test.mjs
-          web/progress.test.mjs web/canvas.test.mjs
+          web/progress.test.mjs web/canvas.test.mjs web/text.test.mjs
       - name: Test release automation
         if: runner.os == 'Linux'
         run: node tools/publish-release.test.mjs

@@ -104,6 +104,10 @@ pub(super) fn text_format_shortcut(
 
 impl FastFill {
     pub(super) fn cancel_interaction(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.browser_text.take().is_some() {
+            super::web_text::close();
+        }
         self.clear_font_size_input();
         self.clear_stroke_width_input();
         self.annotations_mut().cancel();
@@ -114,6 +118,10 @@ impl FastFill {
     pub(super) fn accept_text(&mut self) {
         self.finish_font_size_input();
         self.finish_stroke_width_input();
+        #[cfg(target_arch = "wasm32")]
+        if self.browser_text.take().is_some() {
+            self.replace_browser_text(&super::web_text::close());
+        }
         self.sync_text();
         if self.annotations_mut().accept_text() {
             self.input_epoch = self.input_epoch.wrapping_add(1);
@@ -121,22 +129,22 @@ impl FastFill {
     }
 
     fn sync_text(&mut self) -> bool {
+        !self.annotations().has_text_edit()
+            || self.sync_text_value(&self.text_content.text())
+    }
+
+    fn sync_text_value(&mut self, content: &str) -> bool {
         let Some((_, _, format, scale)) = self.annotations().text_edit() else {
             return true;
         };
-        let content = self.text_content.text();
-        let size = measure_text(&content, format, scale);
+        let size = measure_text(content, format, scale);
         self.annotations_mut().update_text(content, size)
     }
 
-    fn start_text_editor(
-        &mut self,
-        point: PagePoint,
-        at_end: bool,
-    ) -> Task<Message> {
+    fn prepare_text_editor(&mut self, point: PagePoint, at_end: bool) -> bool {
         let Some((content, _, _, scale)) = self.annotations().text_edit()
         else {
-            return Task::none();
+            return false;
         };
         self.text_content = text_editor::Content::with_text(content);
         if at_end {
@@ -150,7 +158,7 @@ impl FastFill {
                 scale,
             ));
         }
-        iced::widget::operation::focus(TEXT_EDITOR_ID)
+        true
     }
 
     pub(super) fn edit_text(&mut self, action: text_editor::Action) {
@@ -158,19 +166,38 @@ impl FastFill {
         let before = self.text_content.text();
         let cursor = self.text_content.cursor();
         self.text_content.perform(action);
-        let too_long = self.text_content.text().encode_utf16().count()
-            > fastfill::annotations::MAXIMUM_TEXT_LENGTH;
-        if too_long || !self.sync_text() {
+        if !self.validate_text_edit(&self.text_content.text()) {
             self.text_content = text_editor::Content::with_text(&before);
             self.text_content.move_to(cursor);
-            self.status = if too_long {
-                "Text box limit is 10,000 characters."
-            } else {
-                "Text exceeds the project storage budget."
-            }
-            .into();
-            self.status_is_error = true;
         }
+    }
+
+    fn validate_text_edit(&mut self, content: &str) -> bool {
+        let too_long = content.encode_utf16().count()
+            > fastfill::annotations::MAXIMUM_TEXT_LENGTH;
+        if !too_long && self.sync_text_value(content) {
+            return true;
+        }
+        self.status = if too_long {
+            "Text box limit is 10,000 characters."
+        } else {
+            "Text exceeds the project storage budget."
+        }
+        .into();
+        self.status_is_error = true;
+        false
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn replace_browser_text(&mut self, content: &str) -> bool {
+        if self.text_content.text() == content {
+            return true;
+        }
+        if !self.validate_text_edit(content) {
+            return false;
+        }
+        self.text_content = text_editor::Content::with_text(content);
+        true
     }
 
     fn undo(&mut self) {
@@ -267,6 +294,15 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
         return Task::none();
     }
     let task = update_inner(state, message);
+    #[cfg(target_arch = "wasm32")]
+    if state.browser_text.is_some() {
+        super::web_text::set_visible(
+            !state.phone.is_open()
+                && state.open_menu.is_none()
+                && !state.palette.open
+                && !state.show_shortcuts,
+        );
+    }
     let rejected = state.pages.take_storage_rejection();
     if let Err(error) = state.pages.synchronize_storage(&state.project.header) {
         state.status = error;
@@ -284,9 +320,23 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
 
 fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
     #[cfg(target_arch = "wasm32")]
+    if let Message::BrowserText(id, event) = message {
+        super::web_text::update(state, id, event);
+        return Task::none();
+    }
+    #[cfg(target_arch = "wasm32")]
+    if matches!(message, Message::FocusLost) && state.browser_text.is_some() {
+        // The native textarea takes focus away from the canvas.
+        state.modifiers = DragModifiers::default();
+        return Task::none();
+    }
+    #[cfg(target_arch = "wasm32")]
     let message = if let Message::BrowserResized(size) = message {
         if let Some(task) = super::phone::resize(state, size) {
             return task;
+        }
+        if state.browser_text.is_some() {
+            return Task::none();
         }
         Message::ViewportResized
     } else {
@@ -563,7 +613,14 @@ fn draw_pressed(
             let at_end =
                 !state.annotations_mut().begin_text_edit(point, size, scale)
                     && super::snap::begin_text(state, point, scale);
-            return state.start_text_editor(point, at_end);
+            if !state.prepare_text_editor(point, at_end) {
+                return Task::none();
+            }
+            #[cfg(target_arch = "wasm32")]
+            if let Pointer::Touch(finger) = pointer {
+                return super::web_text::open(state, finger);
+            }
+            return iced::widget::operation::focus(TEXT_EDITOR_ID);
         }
         _ => state.begin_interaction(pointer, point, scale),
     }

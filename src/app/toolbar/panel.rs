@@ -24,7 +24,7 @@ pub(super) fn view(state: &FastFill) -> Element<'_, Message> {
     )
     .spacing(CONTROL_GAP)
     .wrap();
-    let properties = properties(state, true, CONTROL_HEIGHT);
+    let properties = properties(state, true, CONTROL_HEIGHT, 3);
     let properties: Element<'_, Message> = if properties.is_empty() {
         text("Select an annotation or choose a drawing tool.")
             .size(14)
@@ -113,6 +113,7 @@ pub(super) fn properties(
     state: &FastFill,
     stacked: bool,
     height: f32,
+    color_columns: usize,
 ) -> Vec<Element<'static, Message>> {
     let format = state.annotations().current_text_format();
     let style = state.annotations().current_style();
@@ -126,7 +127,7 @@ pub(super) fn properties(
     if stacked {
         properties.push(text("Color").size(14).into());
     }
-    for colors in COLORS.chunks(if stacked { 3 } else { 6 }) {
+    for colors in COLORS.chunks(color_columns) {
         properties.push(
             Row::with_children(colors.iter().map(|(label, value)| {
                 color_button(label, *value, color, enabled, height)

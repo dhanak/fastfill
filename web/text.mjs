@@ -1,0 +1,71 @@
+let editor;
+
+export function openTextEditor(value, caret, limit, finger, notify) {
+  closeTextEditor();
+  const canvas = document.querySelector("#fastfill-surface canvas");
+  const panel = document.createElement("div");
+  panel.className = "fastfill-text-panel";
+  const input = document.createElement("textarea");
+  input.setAttribute("aria-label", "Annotation text");
+  input.placeholder = "Annotation text";
+  input.rows = 2;
+  input.maxLength = limit;
+  input.value = value;
+  input.setSelectionRange(caret, caret);
+  const actions = document.createElement("div");
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  for (const [label, kind] of [["Done", 1], ["Cancel", 2]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", () => notify(kind, ""), options);
+    actions.append(button);
+  }
+  input.addEventListener("input", () => notify(0, input.value), options);
+  panel.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      notify(2, "");
+    }
+  }, options);
+  panel.append(input, actions);
+  document.body.append(panel);
+  editor = { canvas, panel, input, listeners, notify };
+
+  // Focus within the real touch gesture so Safari can open its keyboard.
+  const touchEvents = canvas && "ontouchend" in window;
+  const target = touchEvents ? canvas : window;
+  const release = touchEvents ? "touchend" : "pointerup";
+  function focusOnRelease(event) {
+    const finished = touchEvents
+      ? event.touches.length === 0
+      : event.pointerId === Number(finger);
+    if (!event.isTrusted || !finished) return;
+    target.removeEventListener(release, focusOnRelease, true);
+    if (!panel.hidden) input.focus({ preventScroll: true });
+  }
+  target.addEventListener(release, focusOnRelease, {
+    ...options, capture: true,
+  });
+}
+
+export function restoreText(rejected, previous) {
+  if (editor?.input.value === rejected) editor.input.value = previous;
+}
+
+export function showTextEditor(visible) {
+  if (editor) editor.panel.hidden = !visible;
+}
+
+export function closeTextEditor() {
+  if (!editor) return "";
+  const { canvas, panel, input, listeners, notify } = editor;
+  const hadFocus = panel.contains(document.activeElement);
+  editor = undefined;
+  listeners.abort();
+  panel.remove();
+  notify(3, "");
+  if (hadFocus) canvas?.focus({ preventScroll: true });
+  return input.value;
+}

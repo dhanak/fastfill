@@ -22,6 +22,43 @@
       canvas {
         touch-action: none;
       }
+
+      .fastfill-text-panel {
+        position: fixed;
+        inset: 60px 8px auto;
+        z-index: 1;
+        max-width: 500px;
+        margin-inline: auto;
+        padding: 6px;
+        display: flex;
+        gap: 6px;
+        color-scheme: light dark;
+        color: CanvasText;
+        background: Canvas;
+        border: 1px solid GrayText;
+        border-radius: 8px;
+        font: 16px system-ui, sans-serif;
+      }
+
+      .fastfill-text-panel[hidden] {
+        display: none;
+      }
+
+      .fastfill-text-panel textarea {
+        flex: 1;
+        min-width: 0;
+        padding: 6px;
+        resize: none;
+        font: inherit;
+      }
+
+      .fastfill-text-panel button {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        padding: 0 8px;
+        font: inherit;
+      }
     </style>
     <script>
       // Winit prevents default on canvas keydown; leave F11 to the browser.

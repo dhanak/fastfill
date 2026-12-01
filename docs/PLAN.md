@@ -99,6 +99,8 @@ repository transition. Earlier implementation history remains in Git.
 - [x] Check centered project and menu labels on a phone. In Firefox Responsive
   Design Mode at 360×760 and DPR 4, verify canvas size and touch hit positions.
 - [x] Confirm that the rail scrollbar appears during use and fades when idle.
+- [x] Check the native keyboard for text annotations and the compact Style sheet
+  on a physical phone and in browser device emulation.
 
 ## Remaining hardware validation
 

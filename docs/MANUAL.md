@@ -42,6 +42,11 @@ recalls your last drawing tool. Tap **Tools** for the complete picker or
 to scroll a sheet. Use **Close** or tap outside to return to the canvas. Pinch
 and pan on the document. The header menu has undo, redo, fit and PDF export.
 
+With **Text** active, tap the page to open the phone keyboard and a text field.
+Use the keyboard's return key for line breaks, **Done** to keep the edit, or
+**Cancel** to discard it. If the keyboard closes, tap the text field to reopen
+it.
+
 ## Draw and edit annotations
 
 Choose a tool in the Tools panel: Select, Rectangle, Oval, Line, Arrow, Check,
