@@ -17,6 +17,47 @@ fn pointer(
 }
 
 #[test]
+fn scrollbar_fades_after_wheel_or_thumb_use() {
+    use iced::window::RedrawRequest;
+
+    let mut app = three_pages();
+    app.page_scroll = 0.0;
+    let mut input = RailState::default();
+    assert_eq!(input.scrollbar_opacity, 0.0);
+    let point = BOUNDS.center();
+    let before_scroll = Instant::now();
+    event(
+        &mut app,
+        &mut input,
+        &canvas::Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -20.0 },
+        }),
+        point,
+    );
+    assert_eq!(app.page_scroll, 20.0);
+    assert_eq!(input.scrollbar_opacity, 1.0);
+    let fade = motion::DURATION;
+    let start = input.fade_at.unwrap();
+    let redraw = input.redraw_scrollbar(before_scroll, fade);
+    assert_eq!(redraw.unwrap().into_inner().1, RedrawRequest::At(start));
+    let redraw = input.redraw_scrollbar(start + fade / 2, fade);
+    assert_eq!(redraw.unwrap().into_inner().1, RedrawRequest::NextFrame);
+    assert!((input.scrollbar_opacity - 0.5).abs() < 0.001);
+    assert!(input.redraw_scrollbar(start + fade, fade).is_none());
+    assert_eq!(input.scrollbar_opacity, 0.0);
+
+    let edge = Point::new(BOUNDS.x + BOUNDS.width - 4.0, point.y);
+    pointer(&mut app, &mut input, Pointer::Mouse, Phase::Press, edge);
+    let start = input.fade_at.unwrap();
+    assert!(input.redraw_scrollbar(start + fade, fade).is_none());
+    assert_eq!(input.scrollbar_opacity, 1.0);
+    pointer(&mut app, &mut input, Pointer::Mouse, Phase::Release, edge);
+    let start = input.fade_at.unwrap();
+    assert!(input.redraw_scrollbar(start, Duration::ZERO).is_none());
+    assert_eq!(input.scrollbar_opacity, 0.0);
+}
+
+#[test]
 fn moving_source_becomes_a_full_card_gap_at_both_dpi_scales() {
     let mut app = three_pages();
     app.page_scroll = 0.0;

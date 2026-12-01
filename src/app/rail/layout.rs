@@ -1,6 +1,6 @@
 //! One content-space layout for painting, hit-testing, scrolling and motion.
 
-use super::{FastFill, Rail, SCROLLBAR_WIDTH, WIDTH};
+use super::{FastFill, Rail, WIDTH};
 use crate::app::pages::EditorPage;
 use iced::{Point, Rectangle, Size, Vector};
 
@@ -50,7 +50,7 @@ pub(super) fn number_position(card: Rectangle) -> Point {
 
 impl Layout {
     pub(super) fn new(app: &FastFill, width: f32) -> Self {
-        // The thin scrollbar overlays cards only when scrolling is needed.
+        // The scrollbar overlays cards without reserving a permanent gutter.
         let width = (width - 2.0).max(1.0);
         let mut cards = app
             .pages
@@ -202,10 +202,7 @@ impl Rail<'_> {
         point: Point,
         bounds: Rectangle,
     ) -> Option<usize> {
-        if !bounds.contains(point)
-            || (self.max_offset(bounds) > 0.0
-                && point.x >= bounds.x + bounds.width - SCROLLBAR_WIDTH)
-        {
+        if !bounds.contains(point) || self.scrollbar_hit(point, bounds) {
             return None;
         }
         let layout = self.layout(bounds);

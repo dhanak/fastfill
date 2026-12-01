@@ -25,7 +25,17 @@ pub(super) fn overlay(state: &FastFill) -> Option<Element<'_, Message>> {
 #[allow(clippy::cast_precision_loss)] // Menus have fewer than ten items.
 fn popover(state: &FastFill, kind: Kind, size: Size) -> Element<'_, Message> {
     let items = items(state, kind, size);
-    let width = if kind == Kind::Project { 220.0 } else { 200.0 };
+    let mobile = super::phone::active(size);
+    let row_height = if mobile {
+        super::phone::CONTROL
+    } else {
+        appearance::CONTROL_HEIGHT
+    };
+    let width = match kind {
+        Kind::Project => 220.0,
+        Kind::Page => 200.0,
+        Kind::More => 236.0,
+    };
     let top = match kind {
         Kind::Project | Kind::More => appearance::HEADER_HEIGHT + 4.0,
         Kind::Page => appearance::HEADER_HEIGHT + 48.0,
@@ -35,36 +45,47 @@ fn popover(state: &FastFill, kind: Kind, size: Size) -> Element<'_, Message> {
         Kind::Page => 8.0,
         Kind::More => (size.width - width - 12.0).max(0.0),
     };
-    let height =
-        (items.len() as f32 * 44.0).min((size.height - top - 20.0).max(40.0));
+    let height = (items.len() as f32 * (row_height + 4.0))
+        .min((size.height - top - 20.0).max(row_height));
     let entries = column(items.into_iter().map(|(label, glyph, command)| {
         button(
-            row![icons::view::<Message>(glyph, false, true), text(label)]
-                .spacing(10)
-                .align_y(iced::Alignment::Center),
+            row![
+                icons::view::<Message>(glyph, false, true),
+                text(label)
+                    .size(14)
+                    .wrapping(iced::advanced::text::Wrapping::None),
+            ]
+            .spacing(10)
+            .height(Fill)
+            .align_y(iced::Alignment::Center),
         )
         .width(Fill)
-        .height(appearance::CONTROL_HEIGHT)
-        .padding([8, 10])
+        .height(row_height)
+        .padding([0, 10])
         .on_press(Message::MenuAction(Box::new(command)))
         .style(appearance::secondary_action)
         .into()
     }))
     .spacing(4);
+    let entries = if mobile {
+        super::touch_cursor::mouse_only(entries.into())
+    } else {
+        entries.into()
+    };
     let panel = container(scrollable(entries).height(height))
         .width(width)
         .padding(6)
         .style(container::bordered_box);
-    stack![
-        opaque(
-            mouse_area(Space::new().width(Fill).height(Fill))
-                .on_press(Message::CloseMenu),
-        ),
-        pin(opaque(panel)).x(left).y(top),
-    ]
-    .width(Fill)
-    .height(Fill)
-    .into()
+    let backdrop = mouse_area(Space::new().width(Fill).height(Fill))
+        .on_press(Message::CloseMenu);
+    let panel = pin(opaque(panel)).x(left).y(top);
+    if mobile {
+        return super::phone::modal(backdrop.into(), panel.into());
+    }
+    stack![opaque(backdrop), panel]
+        .width(Fill)
+        .height(Fill)
+        .into()
 }
 
 fn items(
@@ -109,10 +130,12 @@ fn items(
         }
         Kind::More => {
             let mut items = Vec::new();
-            if size.width < 560.0 && state.annotations().can_undo() {
+            let compact_history =
+                size.width < 560.0 || super::phone::active(size);
+            if compact_history && state.annotations().can_undo() {
                 items.push(("Undo", Glyph::Undo, Message::Undo));
             }
-            if size.width < 560.0 && state.annotations().can_redo() {
+            if compact_history && state.annotations().can_redo() {
                 items.push(("Redo", Glyph::Redo, Message::Redo));
             }
             let viewport = super::view::canvas_viewport(size);

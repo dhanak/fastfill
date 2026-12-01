@@ -15,7 +15,15 @@ mod picker;
 
 fn main() -> iced::Result {
     #[cfg(target_arch = "wasm32")]
-    report_browser_panics();
+    {
+        report_browser_panics();
+        #[wasm_bindgen::prelude::wasm_bindgen(module = "/web/canvas.mjs")]
+        extern "C" {
+            #[wasm_bindgen(js_name = installCanvasWorkarounds)]
+            fn install_canvas_workarounds();
+        }
+        install_canvas_workarounds();
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]

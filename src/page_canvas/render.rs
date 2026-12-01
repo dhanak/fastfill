@@ -17,10 +17,20 @@ pub(crate) fn draw_annotation(
     annotation: AnnotationRef<'_>,
     scale: f32,
 ) {
+    draw_annotation_with_stroke_floor(frame, view, annotation, scale, 0.0);
+}
+
+pub(crate) fn draw_annotation_with_stroke_floor(
+    frame: &mut canvas::Frame,
+    view: PageView,
+    annotation: AnnotationRef<'_>,
+    scale: f32,
+    min_stroke: f32,
+) {
     match layout_annotation(annotation) {
         RenderAnnotation::Paths(paths) => {
             for path in paths {
-                draw_path(frame, view, &path, scale);
+                draw_path(frame, view, &path, scale, min_stroke);
             }
         }
         RenderAnnotation::Text(annotation) => {
@@ -52,6 +62,7 @@ fn draw_path(
     view: PageView,
     path: &ScenePath,
     scale: f32,
+    min_stroke: f32,
 ) {
     let geometry = canvas::Path::new(|builder| {
         for subpath in &path.subpaths {
@@ -77,7 +88,7 @@ fn draw_path(
             &geometry,
             canvas::Stroke::default()
                 .with_color(scene_color(stroke.paint))
-                .with_width(stroke.width * scale)
+                .with_width((stroke.width * scale).max(min_stroke))
                 .with_line_cap(match stroke.cap {
                     SceneLineCap::Butt => canvas::LineCap::Butt,
                     SceneLineCap::Round => canvas::LineCap::Round,

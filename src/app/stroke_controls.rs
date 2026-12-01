@@ -12,6 +12,7 @@ pub(super) fn view(
     width: f32,
     stacked: bool,
     enabled: bool,
+    height: f32,
 ) -> Element<'static, Message> {
     let value = state
         .stroke_width_input
@@ -33,6 +34,7 @@ pub(super) fn view(
                 .as_deref()
                 .is_some_and(|value| parse_width(value).is_none()),
             enabled,
+            height,
         },
         Message::StrokeWidth,
     )

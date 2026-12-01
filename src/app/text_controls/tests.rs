@@ -368,7 +368,7 @@ fn stacked_text_controls_fit_without_horizontal_scroll_or_small_targets() {
         .unwrap();
     let state = with_text();
     let format = state.annotations().current_text_format().unwrap();
-    let mut element = panel(&state, format);
+    let mut element = panel(&state, format, CONTROL_HEIGHT);
     let mut tree = widget::Tree::new(element.as_widget());
     let node = element.as_widget_mut().layout(
         &mut tree,

@@ -48,7 +48,7 @@ level 2, keeping assertions and debug symbols. Assess performance with a release
 build. Native startup accepts one `.docscan` argument and keeps any deferred
 recovery separate from the explicitly opened file.
 
-For a browser development server on LAN port 24800:
+For a browser development server on LAN port 8080:
 
 ```sh
 mise run web

@@ -1,0 +1,205 @@
+use super::*;
+use crate::app::controller::update;
+use crate::app::tests::click_element;
+use fastfill::annotations::Pointer;
+use fastfill::geometry::Point as PagePoint;
+use iced::advanced::renderer::Headless;
+use iced::advanced::{Layout, layout, widget};
+use iced::widget::image::Handle;
+use iced::{Event as Input, Point, Renderer, mouse, touch};
+use std::sync::Arc;
+
+fn renderer() -> Renderer {
+    crate::appearance::initialize_fonts();
+    iced::futures::executor::block_on(<Renderer as Headless>::new(
+        iced::Font::with_name("Fira Sans"),
+        iced::Pixels(16.0),
+        Some("tiny-skia"),
+    ))
+    .expect("software renderer")
+}
+
+fn layout(
+    view: &mut Element<'_, Message>,
+    renderer: &Renderer,
+    size: Size,
+) -> (widget::Tree, layout::Node) {
+    let mut tree = widget::Tree::new(view.as_widget());
+    let node = view.as_widget_mut().layout(
+        &mut tree,
+        renderer,
+        &layout::Limits::new(size, size),
+    );
+    (tree, node)
+}
+
+#[test]
+fn phone_canvas_and_controls_fit_portrait_and_landscape() {
+    let state = FastFill::default();
+    let renderer = renderer();
+    for window in [
+        Size::new(320.0, 568.0),
+        Size::new(390.0, 844.0),
+        Size::new(844.0, 390.0),
+    ] {
+        assert!(fits(window));
+        let mut phone = view(&state, window);
+        let (mut tree, node) = layout(&mut phone, &renderer, window);
+        let [header, canvas, dock] = node.children()[0].children() else {
+            panic!("expected header, canvas, and dock");
+        };
+        assert_eq!(canvas.size(), canvas_size(window));
+        assert_eq!(header.size(), Size::new(window.width, HEADER_HEIGHT));
+        assert_eq!(dock.size(), Size::new(window.width, DOCK_HEIGHT));
+        let controls = dock.children()[0].children();
+        assert_eq!(controls.len(), 6);
+        assert!(controls.iter().all(|node| {
+            node.size().width >= CONTROL && node.size().height >= CONTROL
+        }));
+        let messages = click_element(
+            &mut phone,
+            &mut tree,
+            &node,
+            &renderer,
+            Point::new(window.width - 146.0, 28.0),
+            true,
+        );
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Phone(Event::Show(Sheet::Pages { .. }))]
+        ));
+        let messages = click_element(
+            &mut phone,
+            &mut tree,
+            &node,
+            &renderer,
+            Point::new(window.width * 0.75, window.height - 28.0),
+            true,
+        );
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Phone(Event::Show(Sheet::Tools))]
+        ));
+    }
+    assert!(!fits(Size::new(1280.0, 800.0)));
+    assert!(!fits(Size::new(800.0, 650.0)));
+}
+
+#[test]
+fn swipe_over_thumbnail_scrolls_then_tap_selects_a_new_page() {
+    use crate::app::pdf::PreparedPage;
+
+    let mut state = FastFill::default();
+    let pages: Vec<_> = (0..27)
+        .map(|_| PreparedPage {
+            dimensions: (600, 900),
+            thumbnail: Handle::from_rgba(1, 1, vec![255; 4]),
+        })
+        .collect();
+    assert!(state.pages.import_pdf(&pages, &Arc::new(Vec::new())));
+    let size = Size::new(320.0, 568.0);
+    let _ = update(&mut state, show(pages_sheet(size)));
+    let renderer = renderer();
+    let mut element = view(&state, size);
+    let (mut tree, node) = layout(&mut element, &renderer, size);
+    let id = touch::Finger(1);
+    let start = Point::new(80.0, 425.0);
+    let end = Point::new(start.x, start.y - TILE_HEIGHT - GRID_GAP);
+    let mut messages = Vec::new();
+    for event in [
+        touch::Event::FingerPressed {
+            id,
+            position: start,
+        },
+        touch::Event::FingerMoved { id, position: end },
+        touch::Event::FingerLifted { id, position: end },
+    ] {
+        element.as_widget_mut().update(
+            &mut tree,
+            &Input::Touch(event),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut iced::advanced::Shell::new(&mut messages),
+            &node.bounds(),
+        );
+    }
+    assert!(messages.is_empty(), "swiping a tile issued {messages:?}");
+    let messages =
+        click_element(&mut element, &mut tree, &node, &renderer, end, true);
+    assert!(
+        matches!(messages.as_slice(), [Message::Phone(Event::Choose(command))]
+        if matches!(command.as_ref(), Message::SelectPage(2)))
+    );
+    drop(element);
+    for message in messages {
+        let _ = update(&mut state, message);
+    }
+    assert_eq!(state.pages.active_index(), 2);
+    assert!(!state.phone.is_open());
+
+    let id = state.pages.current().metadata.id;
+    let _ = update(&mut state, show(Sheet::Manage));
+    let _ = update(&mut state, choose(Message::MovePageRight));
+    assert_eq!(state.pages.active_index(), 3);
+    assert_eq!(state.pages.current().metadata.id, id);
+}
+
+#[test]
+fn sheets_preserve_text_and_a_dismiss_tap_does_not_draw() {
+    let mut state = FastFill::default();
+    let size = Size::new(390.0, 844.0);
+    let _ = update(&mut state, show(Sheet::Tools));
+    let _ = update(&mut state, choose(Message::SetTool(Tool::Arrow)));
+    let _ = update(&mut state, Message::SetTool(Tool::Text));
+    assert_eq!(state.phone.drawing_tool, Tool::Arrow);
+    assert!(!state.phone.is_open());
+
+    let page = state.pages.current().size;
+    let point = PagePoint::new(90.0, 70.0);
+    assert!(state.annotations_mut().begin_text(point, page, 1.0));
+    let _ = update(&mut state, show(Sheet::Style));
+    let _ = update(&mut state, Message::ToggleTextBold);
+    assert!(resize(&mut state, Size::new(390.0, 540.0)).is_some());
+    assert!(state.annotations().has_text_edit());
+
+    let renderer = renderer();
+    let mut element = view(&state, size);
+    let (mut tree, node) = layout(&mut element, &renderer, size);
+    let panel_margin = click_element(
+        &mut element,
+        &mut tree,
+        &node,
+        &renderer,
+        Point::new(12.0, 320.0),
+        true,
+    );
+    assert!(panel_margin.is_empty());
+    let messages = click_element(
+        &mut element,
+        &mut tree,
+        &node,
+        &renderer,
+        Point::new(80.0, 150.0),
+        true,
+    );
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::Phone(Event::Close)]
+    ));
+    drop(element);
+    for message in messages {
+        let _ = update(&mut state, message);
+    }
+    assert!(!state.phone.is_open());
+    assert!(state.annotations().has_text_edit());
+    assert!(state.annotations().current_text_format().unwrap().bold);
+
+    let _ = update(&mut state, show(Sheet::Style));
+    let _ =
+        update(&mut state, Message::DrawPressed(Pointer::Mouse, point, 1.0));
+    assert!(state.annotations().has_text_edit());
+    assert!(resize(&mut state, Size::new(1100.0, 700.0)).is_none());
+    assert!(!state.phone.is_open());
+}

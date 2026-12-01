@@ -6,7 +6,7 @@ use super::{FastFill, ImagePicker, Message, Rail};
 use crate::app::pages::EditorPage;
 use crate::appearance::{self, accent};
 use crate::icons::Glyph;
-use crate::page_canvas::draw_annotation;
+use crate::page_canvas::draw_annotation_with_stroke_floor;
 use fastfill::geometry::{Rect as PageRect, fit_contain};
 use iced::widget::{Row, Space, canvas, column, container, row, text};
 use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Size, Theme};
@@ -134,6 +134,7 @@ pub(super) fn draw(
     renderer: &Renderer,
     theme: &Theme,
     bounds: Rectangle,
+    scrollbar_opacity: f32,
 ) -> Vec<canvas::Geometry> {
     let mut frame = canvas::Frame::new(renderer, bounds.size());
     let layout = rail.layout(bounds);
@@ -196,7 +197,7 @@ pub(super) fn draw(
         );
     }
     let total = layout.total;
-    if total > bounds.height && bounds.height > 0.0 {
+    if scrollbar_opacity > 0.0 && total > bounds.height && bounds.height > 0.0 {
         let height = rail.scroll_thumb_height(bounds);
         let top = rail.offset(bounds) / (total - bounds.height)
             * (bounds.height - height);
@@ -204,12 +205,22 @@ pub(super) fn draw(
         frame.fill_rectangle(
             Point::new(x, 0.0),
             Size::new(4.0, bounds.height),
-            theme.extended_palette().background.strong.color,
+            theme
+                .extended_palette()
+                .background
+                .strong
+                .color
+                .scale_alpha(scrollbar_opacity),
         );
         frame.fill_rectangle(
             Point::new(x, top),
             Size::new(4.0, height),
-            theme.extended_palette().primary.base.color,
+            theme
+                .extended_palette()
+                .primary
+                .base
+                .color
+                .scale_alpha(scrollbar_opacity),
         );
     }
     vec![frame.into_geometry()]
@@ -295,9 +306,80 @@ fn draw_card_annotations(
     let scale = view.page_rect().width / page.size.width;
     // One preview layer keeps thumbnails cheap; text can cover later paths.
     for annotation in page.annotations.ordered_annotations() {
-        draw_annotation(&mut frame, view, annotation, scale);
+        // Keep thin marks legible at thumbnail size.
+        draw_annotation_with_stroke_floor(
+            &mut frame, view, annotation, scale, 1.0,
+        );
     }
     Some(frame.into_geometry())
+}
+
+pub(in crate::app) fn thumbnail(
+    page: &EditorPage,
+    number: usize,
+    selected: bool,
+) -> Element<'_, Message> {
+    let program = Thumbnail {
+        page,
+        number,
+        selected,
+        ink: false,
+    };
+    let mut tile = iced::widget::stack![
+        Space::new().width(Fill).height(Fill),
+        canvas(program).width(Fill).height(Fill),
+    ];
+    if !page.annotations.is_empty() {
+        tile = tile.push(
+            canvas(Thumbnail {
+                ink: true,
+                ..program
+            })
+            .width(Fill)
+            .height(Fill),
+        );
+    }
+    tile.clip(true).into()
+}
+
+#[derive(Clone, Copy)]
+struct Thumbnail<'a> {
+    page: &'a EditorPage,
+    number: usize,
+    selected: bool,
+    ink: bool,
+}
+
+impl canvas::Program<Message> for Thumbnail<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let viewport = Rectangle::with_size(bounds.size());
+        let card = viewport.shrink(2.0);
+        if self.ink {
+            return draw_card_annotations(renderer, self.page, card, viewport)
+                .into_iter()
+                .collect();
+        }
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        draw_card(
+            &mut frame,
+            self.page,
+            self.number,
+            card,
+            self.selected,
+            theme,
+            1.0,
+        );
+        vec![frame.into_geometry()]
+    }
 }
 
 pub(super) struct AnnotationsLayer<'a> {

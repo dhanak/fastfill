@@ -283,6 +283,15 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
 }
 
 fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
+    #[cfg(target_arch = "wasm32")]
+    let message = if let Message::BrowserResized(size) = message {
+        if let Some(task) = super::phone::resize(state, size) {
+            return task;
+        }
+        Message::ViewportResized
+    } else {
+        message
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if matches!(
         message,
@@ -302,6 +311,9 @@ fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
             && *mode == iced::theme::Mode::None)
             .then(|| <iced::Theme as iced::theme::Base>::default(*mode));
         return Task::none();
+    }
+    if let Some(task) = super::phone::update(state, &message) {
+        return task;
     }
     if let Some(task) = super::project::rename_update(state, &message) {
         return task;
@@ -456,6 +468,9 @@ fn update_editor(state: &mut FastFill, message: Message) -> Task<Message> {
 }
 
 fn switch_tool(state: &mut FastFill, tool: Tool) {
+    if tool != Tool::Text && tool.creates_annotations() {
+        state.phone.drawing_tool = tool;
+    }
     let changed = state.annotations().tool() != tool;
     state.accept_text();
     state.cancel_interaction();

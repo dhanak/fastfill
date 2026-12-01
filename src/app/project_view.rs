@@ -64,7 +64,11 @@ pub(super) fn rename(state: &FastFill) -> Option<Element<'_, Message>> {
     ))
 }
 
-pub(super) fn menu(state: &FastFill, width: f32) -> Element<'static, Message> {
+pub(super) fn menu(
+    state: &FastFill,
+    width: f32,
+    height: f32,
+) -> Element<'static, Message> {
     const PADDING_X: f32 = 10.0;
     const GAP: f32 = 4.0;
     let available = enabled(state);
@@ -109,11 +113,12 @@ pub(super) fn menu(state: &FastFill, width: f32) -> Element<'static, Message> {
         ]
         .spacing(GAP)
         .align_y(iced::Alignment::Center)
+        .height(Fill)
         .width(iced::Fill),
     )
     .width(width)
-    .height(appearance::CONTROL_HEIGHT)
-    .padding([8.0, PADDING_X])
+    .height(height)
+    .padding([0.0, PADDING_X])
     .on_press_maybe(
         available.then_some(Message::ToggleMenu(super::menu::Kind::Project)),
     )
@@ -124,6 +129,7 @@ pub(super) fn menu(state: &FastFill, width: f32) -> Element<'static, Message> {
 pub(super) fn save(
     state: &FastFill,
     icon_only: bool,
+    height: f32,
 ) -> Element<'static, Message> {
     let available = enabled(state);
     let content: Element<'static, Message> = if icon_only {
@@ -138,9 +144,9 @@ pub(super) fn save(
         .into()
     };
     let button = button(content)
-        .height(appearance::CONTROL_HEIGHT)
+        .height(height)
         .width(if icon_only {
-            Length::Fixed(appearance::CONTROL_HEIGHT)
+            Length::Fixed(height)
         } else {
             Length::Shrink
         })
@@ -210,7 +216,10 @@ mod tests {
                 Some("tiny-skia"),
             ))
             .unwrap();
-        for mut action in [save(&state, false), export(&state)] {
+        for mut action in [
+            save(&state, false, appearance::CONTROL_HEIGHT),
+            export(&state),
+        ] {
             let mut tree = widget::Tree::new(action.as_widget());
             let node = action.as_widget_mut().layout(
                 &mut tree,
@@ -238,7 +247,7 @@ mod tests {
             ))
             .unwrap();
         for touch in [false, true] {
-            let mut menu = menu(&state, 240.0);
+            let mut menu = menu(&state, 240.0, appearance::CONTROL_HEIGHT);
             let mut tree = widget::Tree::new(menu.as_widget());
             let size = iced::Size::new(240.0, 40.0);
             let node = menu.as_widget_mut().layout(
@@ -266,7 +275,7 @@ mod tests {
         let mut state = FastFill::default();
         let render = |state: &FastFill| {
             render_themed_element(
-                menu(state, 240.0),
+                menu(state, 240.0, appearance::CONTROL_HEIGHT),
                 iced::Size::new(240, 40),
                 1,
                 1.0,
@@ -286,7 +295,7 @@ mod tests {
         let mut state = FastFill::default();
         let render = |state: &FastFill| {
             render_themed_element(
-                menu(state, 180.0),
+                menu(state, 180.0, appearance::CONTROL_HEIGHT),
                 iced::Size::new(500, 40),
                 1,
                 1.0,

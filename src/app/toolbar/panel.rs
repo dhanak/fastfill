@@ -1,6 +1,8 @@
 //! Wide-window layout; reuse toolbar controls and existing command guards.
 
-use super::{COLORS, actions, color_button, enabled, icon_button, tool_button};
+use super::{
+    COLORS, actions, color_button, enabled, sized_icon_button, tool_button,
+};
 use crate::app::{
     FastFill, Message, snap, stroke_controls, text_controls, touch_cursor,
 };
@@ -22,7 +24,7 @@ pub(super) fn view(state: &FastFill) -> Element<'_, Message> {
     )
     .spacing(CONTROL_GAP)
     .wrap();
-    let properties = properties(state, true);
+    let properties = properties(state, true, CONTROL_HEIGHT);
     let properties: Element<'_, Message> = if properties.is_empty() {
         text("Select an annotation or choose a drawing tool.")
             .size(14)
@@ -44,7 +46,8 @@ pub(super) fn view(state: &FastFill) -> Element<'_, Message> {
     ]
     .spacing(12)
     .padding(TOOLS_PANEL_PADDING);
-    let [back, front, delete, clear] = actions(state, Fill, false);
+    let [back, front, delete, clear] =
+        actions(state, Fill, false, CONTROL_HEIGHT);
     let reset_available =
         enabled(state) && state.annotations().can_reset_rotation();
     let reset_width = (appearance::TOOLS_PANEL_WIDTH
@@ -109,6 +112,7 @@ pub(super) fn view(state: &FastFill) -> Element<'_, Message> {
 pub(super) fn properties(
     state: &FastFill,
     stacked: bool,
+    height: f32,
 ) -> Vec<Element<'static, Message>> {
     let format = state.annotations().current_text_format();
     let style = state.annotations().current_style();
@@ -125,7 +129,7 @@ pub(super) fn properties(
     for colors in COLORS.chunks(if stacked { 3 } else { 6 }) {
         properties.push(
             Row::with_children(colors.iter().map(|(label, value)| {
-                color_button(label, *value, color, enabled)
+                color_button(label, *value, color, enabled, height)
             }))
             .spacing(CONTROL_GAP)
             .into(),
@@ -142,12 +146,13 @@ pub(super) fn properties(
             style.stroke_width,
             stacked,
             enabled,
+            height,
         ));
     }
     if let Some(format) = format {
         if stacked {
             properties.push(text("Text").size(14).into());
-            properties.push(text_controls::panel(state, format));
+            properties.push(text_controls::panel(state, format, height));
         } else {
             properties.push(text_controls::view(state, format).into());
         }
@@ -155,12 +160,13 @@ pub(super) fn properties(
     if snap::supports(state.annotations().tool()) {
         properties.push(
             row![
-                icon_button(
+                sized_icon_button(
                     Glyph::SmartSnap,
                     "Snap marks to boxes and text to lines",
                     state.smart_snap.enabled,
                     snap::can_toggle(state)
                         .then_some(Message::SmartSnap(snap::Event::Toggle)),
+                    height,
                 ),
                 column![
                     text("Smart snap").size(14),
@@ -173,11 +179,12 @@ pub(super) fn properties(
         );
     }
     if state.annotations().fill_available() {
-        properties.push(icon_button(
+        properties.push(sized_icon_button(
             Glyph::Fill,
             "Fill closed shapes",
             state.annotations().current_fill() == Some(true),
             enabled.then_some(Message::ToggleFill),
+            height,
         ));
     }
     properties

@@ -80,10 +80,25 @@ repository transition. Earlier implementation history remains in Git.
   annotations with the page. Preserve stroke width relative to the PDF content
   through crop and rotation. User accepted the crop, annotation rotation and
   stroke-width behavior.
-- [ ] Check preview switching, save/reopen and flattened fallback from a larger,
-  mixed project in desktop and WASM builds.
+- [x] Check preview switching, save/reopen and flattened fallback from a larger,
+  mixed project in WASM.
+- [ ] Check the same mixed-project workflow in desktop builds.
+- [x] In WASM, open `artifacts/reviews/27-page-pdf.docscan` and scroll the page
+  rail until the first annotated thumbnail leaves and re-enters view. Check that
+  the other thumbnails and page numbers stay visible with multisampling enabled.
+  Check curved annotation edges on the canvas and marks in thumbnails.
 - [x] User confirmed that a cropped and rotated PDF exports with selectable
   text, correct physical page dimensions and aligned annotations.
+
+## Phone layout
+
+- [x] Check the WASM phone layout on a physical device. Open a 27-page project,
+  scroll and select pages, reorder, change tools, format text, pinch and pan.
+  Rotate the device with a sheet open and check that all controls remain
+  reachable. Retest the wider browser layout with the same project.
+- [x] Check centered project and menu labels on a phone. In Firefox Responsive
+  Design Mode at 360×760 and DPR 4, verify canvas size and touch hit positions.
+- [x] Confirm that the rail scrollbar appears during use and fades when idle.
 
 ## Remaining hardware validation
 

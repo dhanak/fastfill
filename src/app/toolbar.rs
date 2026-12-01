@@ -60,7 +60,7 @@ fn tools(state: &FastFill) -> Element<'_, Message> {
         (enabled && state.annotations().can_reset_rotation())
             .then_some(Message::ResetRotation),
     ));
-    tools = tools.extend(actions(state, iced::Shrink, true));
+    tools = tools.extend(actions(state, iced::Shrink, true, CONTROL_HEIGHT));
     horizontal(tools)
 }
 
@@ -68,6 +68,7 @@ fn actions(
     state: &FastFill,
     width: iced::Length,
     icon_only: bool,
+    height: f32,
 ) -> [Element<'static, Message>; 4] {
     let selection = enabled(state)
         && state.annotations().has_selection()
@@ -124,12 +125,8 @@ fn actions(
             .into()
         };
         let control = button(content)
-            .width(if icon_only {
-                CONTROL_HEIGHT.into()
-            } else {
-                width
-            })
-            .height(CONTROL_HEIGHT)
+            .width(if icon_only { height.into() } else { width })
+            .height(height)
             .padding(if icon_only { [8, 8] } else { [8, 2] })
             .on_press_maybe(available.then_some(message))
             .style(if destructive {
@@ -146,7 +143,46 @@ fn actions(
 }
 
 fn options(state: &FastFill) -> Element<'_, Message> {
-    horizontal(Row::with_children(panel::properties(state, false)))
+    horizontal(Row::with_children(panel::properties(
+        state,
+        false,
+        CONTROL_HEIGHT,
+    )))
+}
+
+pub(super) fn phone_options(
+    state: &FastFill,
+    height: f32,
+) -> Vec<Element<'static, Message>> {
+    let mut options = panel::properties(state, true, height);
+    if state.annotations().has_selection() {
+        let [back, front, delete, clear] = actions(state, Fill, false, height);
+        options.push(row![back, front].spacing(CONTROL_GAP).into());
+        options.push(row![delete, clear].spacing(CONTROL_GAP).into());
+        if state.annotations().can_reset_rotation() {
+            options.push(
+                appearance::action_button(
+                    "Reset annotation angle",
+                    enabled(state).then_some(Message::ResetRotation),
+                )
+                .height(height)
+                .width(Fill)
+                .into(),
+            );
+        }
+    } else if !state.annotations().is_empty() {
+        options.push(
+            appearance::action_button(
+                "Delete all annotations",
+                enabled(state).then_some(Message::AskDeleteAll),
+            )
+            .height(height)
+            .width(Fill)
+            .style(appearance::destructive_action)
+            .into(),
+        );
+    }
+    options
 }
 
 fn horizontal(content: Row<'_, Message>) -> Element<'_, Message> {
@@ -189,13 +225,23 @@ pub(super) fn icon_button(
     selected: bool,
     message: Option<Message>,
 ) -> Element<'static, Message> {
+    sized_icon_button(glyph, label, selected, message, CONTROL_HEIGHT)
+}
+
+pub(super) fn sized_icon_button(
+    glyph: Glyph,
+    label: impl Into<String>,
+    selected: bool,
+    message: Option<Message>,
+    height: f32,
+) -> Element<'static, Message> {
     let enabled = message.is_some();
     hint(
         button(icons::view(glyph, selected, enabled))
             .on_press_maybe(message)
-            .width(CONTROL_HEIGHT)
-            .height(CONTROL_HEIGHT)
-            .padding((CONTROL_HEIGHT - appearance::TOOL_ICON_SIZE) / 2.0)
+            .width(height)
+            .height(height)
+            .padding((height - appearance::TOOL_ICON_SIZE) / 2.0)
             .style(move |theme, status| {
                 appearance::tool_button(theme, status, selected)
             }),
@@ -209,6 +255,7 @@ fn color_button(
     color: AnnotationColor,
     selected: AnnotationColor,
     enabled: bool,
+    height: f32,
 ) -> Element<'static, Message> {
     hint(
         button(
@@ -220,9 +267,9 @@ fn color_button(
             .style(move |theme| appearance::color_patch(theme, color, enabled)),
         )
         .on_press_maybe(enabled.then_some(Message::SetColor(color)))
-        .width(CONTROL_HEIGHT)
-        .height(CONTROL_HEIGHT)
-        .padding((CONTROL_HEIGHT - appearance::COLOR_SWATCH_SIZE) / 2.0)
+        .width(height)
+        .height(height)
+        .padding((height - appearance::COLOR_SWATCH_SIZE) / 2.0)
         .style(move |theme, status| {
             appearance::color_button(theme, status, color == selected)
         }),

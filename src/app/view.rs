@@ -1,5 +1,7 @@
 use super::{FastFill, ImagePicker, Message, TEXT_EDITOR_ID, page_size};
-use crate::appearance::{self, action_button, annotation_color, text_font};
+use crate::appearance::{
+    self, CONTROL_HEIGHT, action_button, annotation_color, text_font,
+};
 use crate::icons::Glyph;
 use crate::page_canvas::{CanvasLayer, PageCanvas, page_viewport};
 use fastfill::annotations::{
@@ -15,6 +17,9 @@ use iced::widget::{
 use iced::{Background, Border, Color, Element, Fill, Padding, Size, keyboard};
 
 pub(super) fn canvas_viewport(window: Size) -> PageRect {
+    if super::phone::active(window) {
+        return page_viewport(super::phone::canvas_size(window));
+    }
     let workspace_width = (window.width - super::rail::WIDTH).max(1.0);
     let workspace_height = (window.height - appearance::HEADER_HEIGHT).max(1.0);
     let wide = workspace_width >= appearance::PANEL_MIN_WORKSPACE_WIDTH;
@@ -57,7 +62,8 @@ fn heading(
         anchor: viewport.center(),
         viewport,
     };
-    let mut bar = row![super::project_view::menu(state, project_width)];
+    let title = super::project_view::menu(state, project_width, CONTROL_HEIGHT);
+    let mut bar = row![title];
     if !tiny {
         bar = bar
             .push(super::toolbar::icon_button(
@@ -102,7 +108,7 @@ fn heading(
                 enabled.then_some(Message::Fit),
             ));
     }
-    bar = bar.push(super::project_view::save(state, tiny));
+    bar = bar.push(super::project_view::save(state, tiny, CONTROL_HEIGHT));
     if compact {
         bar = bar.push(super::toolbar::icon_button(
             Glyph::More,
@@ -257,6 +263,9 @@ pub(super) fn view(state: &FastFill) -> Element<'_, Message> {
         return super::page_edit::view(state);
     }
     let layout = responsive(move |available| {
+        if super::phone::active(available) {
+            return super::phone::view(state, available);
+        }
         let viewport = canvas_viewport(available);
         column![
             heading(state, viewport, available.width),
@@ -310,6 +319,8 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
                 && !state.confirm_delete_page
                 && !state.show_shortcuts
                 && !state.palette.open
+                && state.open_menu.is_none()
+                && !state.phone.is_open()
                 && !waiting
                 && state.dragged_page.is_none(),
             modifiers: state.modifiers,

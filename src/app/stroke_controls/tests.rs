@@ -91,7 +91,13 @@ fn width_and_font_size_use_the_same_spinner_geometry() {
         .unwrap();
     let state = state();
     for stacked in [false, true] {
-        let mut element = view(&state, width(&state), stacked, true);
+        let mut element = view(
+            &state,
+            width(&state),
+            stacked,
+            true,
+            crate::appearance::CONTROL_HEIGHT,
+        );
         let mut tree = widget::Tree::new(element.as_widget());
         let node = element.as_widget_mut().layout(
             &mut tree,

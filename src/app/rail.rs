@@ -2,6 +2,7 @@ use super::{FastFill, ImagePicker, Message};
 use fastfill::annotations::Pointer;
 #[cfg(test)]
 use iced::Size;
+use iced::time::{Duration, Instant};
 use iced::widget::canvas;
 use iced::{Point, Rectangle, Renderer, Theme, Vector, mouse, touch};
 
@@ -10,11 +11,12 @@ mod motion;
 mod view;
 pub(super) use layout::page_top;
 pub(super) use motion::Motion;
-pub(super) use view::{overlay, view};
+pub(super) use view::{overlay, thumbnail, view};
 
 // Three 40px actions, two 8px gaps and 8px padding on both sides.
 pub(super) const WIDTH: f32 = 152.0;
 const SCROLLBAR_WIDTH: f32 = 8.0;
+const SCROLLBAR_IDLE: Duration = Duration::from_millis(750);
 const DRAG_THRESHOLD: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -137,9 +139,56 @@ struct Rail<'a> {
 struct RailState {
     pointer: Option<(Pointer, f32, bool)>,
     epoch: u64,
+    fade_at: Option<Instant>,
+    scrollbar_opacity: f32,
+}
+
+impl RailState {
+    fn release_canceled_pointer(&mut self, app: &FastFill) {
+        // A press and a move can share one event batch. Only a new epoch
+        // with no live drag proves the capture was canceled.
+        if self.epoch != app.input_epoch && app.dragged_page.is_none() {
+            self.pointer = None;
+        }
+    }
+
+    fn show_scrollbar(&mut self) {
+        self.fade_at = Some(Instant::now() + SCROLLBAR_IDLE);
+        self.scrollbar_opacity = 1.0;
+    }
+
+    fn redraw_scrollbar(
+        &mut self,
+        now: Instant,
+        fade: Duration,
+    ) -> Option<canvas::Action<Message>> {
+        if self.pointer.is_some_and(|(_, _, reordering)| !reordering) {
+            return None;
+        }
+        let fade_at = self.fade_at?;
+        if now < fade_at {
+            return Some(canvas::Action::request_redraw_at(fade_at));
+        }
+        let elapsed = now.saturating_duration_since(fade_at);
+        if elapsed < fade {
+            self.scrollbar_opacity =
+                1.0 - elapsed.as_secs_f32() / fade.as_secs_f32();
+            Some(canvas::Action::request_redraw())
+        } else {
+            self.fade_at = None;
+            self.scrollbar_opacity = 0.0;
+            None
+        }
+    }
 }
 
 impl Rail<'_> {
+    fn scrollbar_hit(&self, point: Point, bounds: Rectangle) -> bool {
+        bounds.contains(point)
+            && point.x >= bounds.x + bounds.width - SCROLLBAR_WIDTH
+            && self.max_offset(bounds) > 0.0
+    }
+
     fn scroll(&self, offset: f32, bounds: Rectangle) -> Event {
         let offset = offset.clamp(0.0, self.max_offset(bounds));
         Event::Scroll { offset }
@@ -154,26 +203,17 @@ impl Rail<'_> {
         bounds: Rectangle,
     ) -> Option<canvas::Action<Message>> {
         let position = position.filter(|p| p.x.is_finite() && p.y.is_finite());
-        // An unacknowledged press can share a native event batch with moves.
-        // Only a new epoch with no drag proves the capture was canceled.
-        if state.pointer.is_some()
-            && state.epoch != self.app.input_epoch
-            && self.app.dragged_page.is_none()
-        {
-            state.pointer = None;
-        }
+        state.release_canceled_pointer(self.app);
         if matches!(phase, Phase::Press) {
             if state.pointer.is_some() {
                 return Some(canvas::Action::capture());
             }
             let point = position?;
             state.epoch = self.app.input_epoch;
-            if self.max_offset(bounds) > 0.0
-                && bounds.contains(point)
-                && point.x >= bounds.x + bounds.width - SCROLLBAR_WIDTH
-            {
+            if self.scrollbar_hit(point, bounds) {
                 state.pointer = Some((pointer, point.y, false));
-                return Some(canvas::Action::capture());
+                state.show_scrollbar();
+                return Some(canvas::Action::request_redraw().and_capture());
             }
             let index = self.index_at(point, bounds)?;
             state.pointer = Some((pointer, point.y, true));
@@ -223,7 +263,8 @@ impl Rail<'_> {
                 .and_capture(),
             )
         } else {
-            Some(canvas::Action::capture())
+            state.show_scrollbar();
+            Some(canvas::Action::request_redraw().and_capture())
         }
     }
 }
@@ -249,12 +290,19 @@ impl canvas::Program<Message> for Rail<'_> {
         if let canvas::Event::Window(iced::window::Event::RedrawRequested(at)) =
             event
         {
-            return self
+            state.release_canceled_pointer(self.app);
+            let duration = motion::duration();
+            let scrollbar = state.redraw_scrollbar(*at, duration);
+            let animating = self
                 .app
                 .rail_motion
                 .borrow_mut()
-                .sync(self.app, bounds, *at, motion::duration())
-                .then(canvas::Action::request_redraw);
+                .sync(self.app, bounds, *at, duration);
+            return if animating {
+                Some(canvas::Action::request_redraw())
+            } else {
+                scrollbar
+            };
         }
         if self.app.image_picker != ImagePicker::Idle
             || !self.app.project.is_idle()
@@ -284,6 +332,9 @@ impl canvas::Program<Message> for Rail<'_> {
                         mouse::ScrollDelta::Lines { y, .. } => y * 36.0,
                         mouse::ScrollDelta::Pixels { y, .. } => *y,
                     };
+                    if self.max_offset(bounds) > 0.0 {
+                        state.show_scrollbar();
+                    }
                     return Some(
                         canvas::Action::publish(Message::PageRail(
                             self.scroll(self.offset(bounds) - y, bounds),
@@ -312,18 +363,25 @@ impl canvas::Program<Message> for Rail<'_> {
             }
             _ => return None,
         };
+        let over_track = pointer == Pointer::Mouse
+            && matches!(phase, Phase::Move)
+            && position.is_some_and(|point| self.scrollbar_hit(point, bounds));
+        if over_track {
+            state.show_scrollbar();
+        }
         self.pointer_input(state, pointer, phase, position, bounds)
+            .or_else(|| over_track.then(canvas::Action::request_redraw))
     }
 
     fn draw(
         &self,
-        _: &RailState,
+        state: &RailState,
         renderer: &Renderer,
         theme: &Theme,
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        view::draw(self, renderer, theme, bounds)
+        view::draw(self, renderer, theme, bounds, state.scrollbar_opacity)
     }
 
     fn mouse_interaction(

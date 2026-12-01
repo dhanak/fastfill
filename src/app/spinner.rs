@@ -1,6 +1,6 @@
 //! Shared numeric spinner presentation and stepping; owners keep their edits.
 
-use crate::appearance::{CONTROL_HEIGHT, action_button};
+use crate::appearance::action_button;
 use iced::widget::text_input;
 use iced::widget::{mouse_area, row, text};
 use iced::{Element, Fill, mouse};
@@ -24,6 +24,7 @@ pub(super) struct Config {
     pub stacked: bool,
     pub invalid: bool,
     pub enabled: bool,
+    pub height: f32,
 }
 
 pub(super) fn view<Message: Clone + 'static>(
@@ -41,7 +42,8 @@ pub(super) fn view<Message: Clone + 'static>(
                     >= f32::EPSILON)
                 .then_some(on_event(Event::Step(direction))),
         )
-        .width(CONTROL_HEIGHT)
+        .width(config.height)
+        .height(config.height)
     };
     let input = text_input(config.placeholder, &config.value)
         .id(config.id)
@@ -55,7 +57,7 @@ pub(super) fn view<Message: Clone + 'static>(
         .size(16)
         .line_height(iced::widget::text::LineHeight::Absolute(20.0.into()))
         .padding([
-            (CONTROL_HEIGHT - 20.0) / 2.0,
+            (config.height - 20.0) / 2.0,
             if config.stacked { 8.0 } else { 6.0 },
         ])
         .style(move |theme, status| {

@@ -19,6 +19,9 @@ thumbnail to reorder; drop outside the rail or press Escape to cancel. The page
 menu also moves the current page one place earlier or later. **Delete page**
 asks for confirmation.
 
+The rail scrollbar appears while scrolling or when you move to the right edge.
+It fades out after a brief pause.
+
 ![Main window with the Text tool active beside a sample form](screenshots/workspace.png)
 
 The header holds Undo, Redo, zoom, Save, Export PDF, Commands, and Shortcuts.
@@ -26,6 +29,18 @@ The header holds Undo, Redo, zoom, Save, Export PDF, Commands, and Shortcuts.
 less-used actions move into **More**. Scroll over the canvas to zoom at the
 pointer; right-drag to pan. The Navigate tool pans by mouse drag or one finger;
 two fingers pan and pinch to zoom.
+
+## Work on a phone
+
+In a phone-sized browser window, tap **Pages** in the header to browse numbered
+thumbnails. Tap a thumbnail to open that page. **Add** opens image, PDF and
+camera import. **Manage** has edit, replace, delete and page order controls.
+
+The bottom dock gives you **Pan**, **Select**, **Text** and **Draw**. Draw
+recalls your last drawing tool. Tap **Tools** for the complete picker or
+**Style** to change properties and act on selected annotations. Swipe vertically
+to scroll a sheet. Use **Close** or tap outside to return to the canvas. Pinch
+and pan on the document. The header menu has undo, redo, fit and PDF export.
 
 ## Draw and edit annotations
 
@@ -62,14 +77,15 @@ movable annotation until you enter text editing with the Text tool.
 
 ## Crop, rotate, and correct pages
 
-Select a page and choose **Edit page** in the rail. **Frame** shows the source
-and draggable crop corners. **Auto frame** proposes a document outline; **Full
-frame** resets it. Ctrl+drag a corner to snap it to nearby image edges or
-corners. Rotate left/right as needed. Choosing a color mode, brightness, or
-contrast automatically shows **Preview**, where you can inspect the result at
-Fit or 1:1. Hold **Compare** to see the original; release it to return to the
-adjusted preview. You can switch Frame and Preview without losing pending
-changes. **Accept** applies them; **Cancel** or Escape keeps the old page.
+Select a page and choose **Edit page** in the rail or **Pages → Manage** on a
+phone. **Frame** shows the source and draggable crop corners. **Auto frame**
+proposes a document outline; **Full frame** resets it. Ctrl+drag a corner to
+snap it to nearby image edges or corners. Rotate left/right as needed. Choosing
+a color mode, brightness, or contrast automatically shows **Preview**, where you
+can inspect the result at Fit or 1:1. Hold **Compare** to see the original;
+release it to return to the adjusted preview. You can switch Frame and Preview
+without losing pending changes. **Accept** applies them; **Cancel** or Escape
+keeps the old page.
 
 ![Page editor showing framing controls and the sample form](screenshots/page-edit.png)
 

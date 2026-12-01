@@ -111,7 +111,7 @@ fn common_colors_stay_above_tool_specific_options() {
     let mut checked = 0;
     for tool in Tool::ALL {
         let _ = update(&mut state, Message::SetTool(tool));
-        if properties(&state, true).is_empty() {
+        if properties(&state, true, CONTROL_HEIGHT).is_empty() {
             continue;
         }
         let pixels = render_themed_element(

@@ -130,7 +130,7 @@ pub(super) fn view(
     state: &FastFill,
     format: TextFormat,
 ) -> Row<'static, Message> {
-    Row::with_children(controls(state, format, false))
+    Row::with_children(controls(state, format, false, CONTROL_HEIGHT))
         .spacing(CONTROL_GAP)
         .align_y(iced::Alignment::Center)
 }
@@ -138,9 +138,10 @@ pub(super) fn view(
 pub(super) fn panel(
     state: &FastFill,
     format: TextFormat,
+    height: f32,
 ) -> Element<'static, Message> {
     let [typeface, size, bold, italic, underline] =
-        controls(state, format, true);
+        controls(state, format, true, height);
     column![
         typeface,
         size,
@@ -154,6 +155,7 @@ fn controls(
     state: &FastFill,
     format: TextFormat,
     stacked: bool,
+    height: f32,
 ) -> [Element<'static, Message>; 5] {
     let annotations = state.annotations();
     let selected = annotations.selected_text_indices();
@@ -189,6 +191,7 @@ fn controls(
             stacked,
             invalid,
             enabled: true,
+            height,
         },
         Message::FontSize,
     );
@@ -201,7 +204,7 @@ fn controls(
         .width(if stacked { Fill } else { 130.into() })
         .text_size(16)
         .text_line_height(iced::widget::text::LineHeight::Absolute(20.0.into()))
-        .padding([(CONTROL_HEIGHT - 20.0) / 2.0, 8.0])
+        .padding([(height - 20.0) / 2.0, 8.0])
         .placeholder("Mixed fonts")
         .into(),
         size,
@@ -214,6 +217,7 @@ fn controls(
             false,
             format.bold,
             Message::ToggleTextBold,
+            height,
         ),
         modifier_button(
             "I",
@@ -224,6 +228,7 @@ fn controls(
             false,
             format.italic,
             Message::ToggleTextItalic,
+            height,
         ),
         modifier_button(
             "U",
@@ -231,6 +236,7 @@ fn controls(
             true,
             format.underline,
             Message::ToggleTextUnderline,
+            height,
         ),
     ]
 }
@@ -241,6 +247,7 @@ fn modifier_button(
     underline: bool,
     selected: bool,
     message: Message,
+    height: f32,
 ) -> Element<'static, Message> {
     let glyph: Element<'static, Message> = if underline {
         // Iced rich-text underline renders beside a one-letter glyph.
@@ -280,8 +287,8 @@ fn modifier_button(
             .into()
     };
     button(glyph)
-        .width(CONTROL_HEIGHT)
-        .height(CONTROL_HEIGHT)
+        .width(height)
+        .height(height)
         .padding(0)
         .on_press(message)
         .style(if selected {

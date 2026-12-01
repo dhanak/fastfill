@@ -15,6 +15,7 @@ mod pages;
 mod palette;
 mod pdf;
 mod pdf_preview;
+mod phone;
 mod project;
 mod project_io;
 mod project_view;
@@ -89,6 +90,7 @@ struct FastFill {
     show_shortcuts: bool,
     palette: palette::Palette,
     open_menu: Option<menu::Kind>,
+    phone: phone::Phone,
     dragged_page: Option<PageDrag>,
     // Shared by the clipped rail and its floating layer; not document state.
     rail_motion: std::cell::RefCell<rail::Motion>,
@@ -152,6 +154,8 @@ pub(crate) enum Message {
     PageEdit(page_edit::Event),
     SmartSnap(snap::Event),
     ViewportResized,
+    #[cfg(target_arch = "wasm32")]
+    BrowserResized(iced::Size),
     #[cfg(not(target_arch = "wasm32"))]
     Recovery(recovery::Event),
     #[cfg(not(target_arch = "wasm32"))]
@@ -193,7 +197,6 @@ pub(crate) enum Message {
     PdfStage(u64, usize, usize, fastfill::pdf_import::PdfStage),
     PdfImported(u64, Result<Option<std::sync::Arc<pdf::PdfBatch>>, String>),
     PdfPreviewReady(u64, Result<pdf_preview::Ready, String>),
-    #[cfg(test)]
     SelectPage(usize),
     MovePageLeft,
     MovePageRight,
@@ -213,6 +216,7 @@ pub(crate) enum Message {
     ToggleMenu(menu::Kind),
     CloseMenu,
     MenuAction(Box<Message>),
+    Phone(phone::Event),
     ShowShortcuts,
     HideShortcuts,
     Palette(palette::Event),
@@ -408,8 +412,14 @@ fn app_event(
                 shortcut_message(key, modifiers, status)
             }
         }
-        iced::Event::Window(iced::window::Event::Resized(_)) => {
-            Some(Message::ViewportResized)
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            #[cfg(target_arch = "wasm32")]
+            return Some(Message::BrowserResized(size));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = size;
+                Some(Message::ViewportResized)
+            }
         }
         _ => None,
     }

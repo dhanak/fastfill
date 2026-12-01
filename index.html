@@ -11,7 +11,8 @@
       data-target-path="licenses/liberation">
     <style>
       html,
-      body {
+      body,
+      #fastfill-surface {
         width: 100%;
         height: 100%;
         margin: 0;
@@ -32,5 +33,7 @@
     </script>
     <link data-trunk rel="rust" data-bin="fastfill">
   </head>
-  <body></body>
+  <body>
+    <main id="fastfill-surface"><div id="iced"></div></main>
+  </body>
 </html>

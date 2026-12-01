@@ -144,7 +144,7 @@ fn tool_buttons_have_equal_square_touch_targets() {
         icon_button(glyph, "Option", false, Some(Message::ModalBackdrop))
     }));
     buttons.extend(COLORS.into_iter().map(|(label, color)| {
-        color_button(label, color, AnnotationColor::Black, true)
+        color_button(label, color, AnnotationColor::Black, true, CONTROL_HEIGHT)
     }));
     for mut element in buttons {
         let (_, node) = lay_out(&mut element, &renderer);
@@ -185,14 +185,19 @@ fn icon_and_color_targets_route_mouse_and_touch_to_existing_commands() {
             );
         }
         for (label, color) in COLORS {
-            let messages =
-                click(color_button(label, color, color, true), touch);
+            let messages = click(
+                color_button(label, color, color, true, CONTROL_HEIGHT),
+                touch,
+            );
             assert!(
                 matches!(messages.as_slice(), [Message::SetColor(chosen)] if *chosen == color)
             );
             assert!(
-                click(color_button(label, color, color, false), touch)
-                    .is_empty()
+                click(
+                    color_button(label, color, color, false, CONTROL_HEIGHT),
+                    touch
+                )
+                .is_empty()
             );
         }
     }
@@ -404,7 +409,7 @@ fn swatches_keep_pigment_on_hover_and_a_gap_around_the_selected_ring() {
                 mouse::Cursor::Available(Point::new(20.0, 20.0)),
             ] {
                 let pixels = render_themed_element(
-                    color_button(label, color, color, true),
+                    color_button(label, color, color, true, CONTROL_HEIGHT),
                     iced::Size::new(40, 40),
                     1,
                     1.0,

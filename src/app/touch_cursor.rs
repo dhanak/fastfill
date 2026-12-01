@@ -20,11 +20,25 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub(super) fn wrap(content: Element<'_, Message>) -> Element<'_, Message> {
-    Element::new(TouchCursor { content })
+    Element::new(TouchCursor {
+        content,
+        mouse_only: false,
+    })
+}
+
+/// Let the parent scrollable own drags. A surrounding `wrap` routes taps.
+pub(super) fn mouse_only(
+    content: Element<'_, Message>,
+) -> Element<'_, Message> {
+    Element::new(TouchCursor {
+        content,
+        mouse_only: true,
+    })
 }
 
 struct TouchCursor<'a> {
     content: Element<'a, Message>,
+    mouse_only: bool,
 }
 
 #[derive(Default)]
@@ -204,6 +218,12 @@ impl Widget<Message, Theme, Renderer> for TouchCursor<'_> {
             );
             shell.merge(child_shell, |message| message);
         };
+        if self.mouse_only {
+            if !matches!(event, Event::Touch(_)) {
+                forward(event, cursor);
+            }
+            return;
+        }
         if let Event::Touch(touch_event) = event {
             route_touch(state, event, *touch_event, &mut forward);
             return;
