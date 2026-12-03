@@ -99,10 +99,27 @@ fn available(state: &FastFill) -> bool {
     super::project_view::enabled(state) && super::help::can_open(state)
 }
 
-pub(super) fn discard_style_draft(state: &mut FastFill) {
-    if state.phone.sheet == Some(Sheet::Style) {
-        state.clear_font_size_input();
-        state.clear_stroke_width_input();
+pub(super) fn consume_shortcut(
+    state: &mut FastFill,
+    shortcut: &Message,
+) -> bool {
+    let Some(sheet) = state.phone.sheet else {
+        return false;
+    };
+    match shortcut {
+        Message::Undo | Message::Redo => {
+            if sheet == Sheet::Style {
+                state.clear_font_size_input();
+                state.clear_stroke_width_input();
+            }
+            true
+        }
+        Message::DeleteSelected
+        | Message::SelectAll
+        | Message::ToggleTextBold
+        | Message::ToggleTextItalic
+        | Message::ToggleTextUnderline => true,
+        _ => false,
     }
 }
 

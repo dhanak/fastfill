@@ -327,28 +327,10 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
     Task::batch([task, super::pdf_preview::schedule(state)])
 }
 
-fn consume_sheet_shortcut(state: &mut FastFill, shortcut: &Message) -> bool {
-    if !state.phone.is_open() {
-        return false;
-    }
-    match shortcut {
-        Message::Undo | Message::Redo => {
-            super::phone::discard_style_draft(state);
-            true
-        }
-        Message::DeleteSelected
-        | Message::SelectAll
-        | Message::ToggleTextBold
-        | Message::ToggleTextItalic
-        | Message::ToggleTextUnderline => true,
-        _ => false,
-    }
-}
-
 fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
     let message = match message {
         Message::KeyboardShortcut(shortcut) => {
-            if consume_sheet_shortcut(state, &shortcut) {
+            if super::phone::consume_shortcut(state, &shortcut) {
                 return Task::none();
             }
             *shortcut
