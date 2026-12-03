@@ -41,6 +41,7 @@ recalls your last drawing tool. Tap **Tools** for the complete picker or
 **Style** to change properties and act on selected annotations. Swipe vertically
 to scroll a sheet. Use **Close** or tap outside to return to the canvas. Pinch
 and pan on the document. The header menu has undo, redo, fit and PDF export.
+With a keyboard, Escape closes **Style** and discards a pending size or width.
 
 With **Text** active, tap the page to open the phone keyboard and a text field.
 Use the keyboard's return key for line breaks, **Done** to keep the edit, or

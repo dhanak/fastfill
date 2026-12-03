@@ -126,6 +126,12 @@ pub(super) fn update(
         Message::Phone(Event::Close) | Message::CancelInteraction
             if state.phone.is_open() =>
         {
+            if matches!(message, Message::CancelInteraction)
+                && state.phone.sheet == Some(Sheet::Style)
+            {
+                state.clear_font_size_input();
+                state.clear_stroke_width_input();
+            }
             close(state);
             Some(if state.annotations().has_text_edit() {
                 iced::widget::operation::focus(TEXT_EDITOR_ID)

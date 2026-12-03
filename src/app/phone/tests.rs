@@ -147,6 +147,51 @@ fn swipe_over_thumbnail_scrolls_then_tap_selects_a_new_page() {
 }
 
 #[test]
+fn style_escape_discards_numeric_drafts_and_close_applies_them() {
+    use crate::app::{stroke_controls, text_controls};
+
+    for (dismiss, apply) in [
+        (Message::CancelInteraction, false),
+        (Message::Phone(Event::Close), true),
+    ] {
+        let mut state = FastFill::default();
+        let _ = update(&mut state, Message::SetTool(Tool::Text));
+        let initial_size =
+            state.annotations().current_text_format().unwrap().font_size;
+        let _ = update(&mut state, show(Sheet::Style));
+        let _ = update(
+            &mut state,
+            Message::FontSize(text_controls::Event::Input("48".into())),
+        );
+        assert!(state.font_size_input.is_some());
+        let _ = update(&mut state, dismiss.clone());
+        assert!(state.font_size_input.is_none());
+        assert!(!state.phone.is_open());
+        assert_eq!(
+            state.annotations().current_text_format().unwrap().font_size,
+            if apply { 48.0 } else { initial_size },
+        );
+
+        let _ = update(&mut state, Message::SetTool(Tool::Rectangle));
+        let initial_width =
+            state.annotations().current_style().unwrap().stroke_width;
+        let _ = update(&mut state, show(Sheet::Style));
+        let _ = update(
+            &mut state,
+            Message::StrokeWidth(stroke_controls::Event::Input("15".into())),
+        );
+        assert!(state.stroke_width_input.is_some());
+        let _ = update(&mut state, dismiss);
+        assert!(state.stroke_width_input.is_none());
+        assert!(!state.phone.is_open());
+        assert_eq!(
+            state.annotations().current_style().unwrap().stroke_width,
+            if apply { 15.0 } else { initial_width },
+        );
+    }
+}
+
+#[test]
 fn text_style_fits_a_short_portrait_sheet_and_scrolls_in_landscape() {
     let mut state = FastFill::default();
     let point = PagePoint::new(90.0, 70.0);
