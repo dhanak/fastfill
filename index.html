@@ -44,12 +44,27 @@
         display: none;
       }
 
-      .fastfill-text-panel textarea {
+      .fastfill-text-field {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .fastfill-text-field textarea {
         flex: 1;
         min-width: 0;
         padding: 6px;
         resize: none;
         font: inherit;
+      }
+
+      #fastfill-text-error {
+        font-size: 14px;
+      }
+
+      #fastfill-text-error:not(:empty) {
+        margin-top: 4px;
       }
 
       .fastfill-text-panel button {

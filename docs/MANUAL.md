@@ -48,8 +48,11 @@ Annotation shortcuts pause while a sheet is open.
 
 With **Text** active, tap the page to open the phone keyboard and a text field.
 Use the keyboard's return key for line breaks, **Done** to keep the edit, or
-**Cancel** to discard it. Closing **Style** returns focus to the text field.
-If the keyboard stays closed, tap the field to reopen it.
+**Cancel** to discard it. Closing **Style** returns focus to the text field. If
+the keyboard stays closed, tap the field to reopen it. The browser limits text
+to 10,000 UTF-16 code units and may shorten oversized pastes. If an edit exceeds
+the project storage budget, FastFill shows the reason beside the field and
+restores the previous text.
 
 ## Draw and edit annotations
 

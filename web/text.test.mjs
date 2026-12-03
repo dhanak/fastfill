@@ -8,8 +8,9 @@ test("touch release focuses text and close returns the latest draft", () => {
   const fields = [];
   class Element extends EventTarget {
     children = [];
+    attributes = new Map();
     append(...children) { this.children.push(...children); }
-    setAttribute() {}
+    setAttribute(name, value) { this.attributes.set(name, value); }
     setSelectionRange(start, end) { this.selection = [start, end]; }
     focus() { document.activeElement = this; }
     contains(child) {
@@ -37,7 +38,10 @@ test("touch release focuses text and close returns the latest draft", () => {
   const notify = (...event) => events.push(event);
   openTextEditor("a😀\nb", 3, 10_000, 17n, notify);
   const [panel] = fields;
-  const [field, actions] = panel.children;
+  const [fieldGroup, actions] = panel.children;
+  const [field, error] = fieldGroup.children;
+  assert.equal(error.attributes.get("role"), "status");
+  assert.equal(field.attributes.get("aria-describedby"), error.id);
   assert.deepEqual(field.selection, [3, 3]);
   assert.equal(field.maxLength, 10_000);
   release(17, false);
@@ -48,8 +52,15 @@ test("touch release focuses text and close returns the latest draft", () => {
 
   field.value = "a😀\nb\né";
   field.dispatchEvent(new Event("input"));
-  restoreText("an older value", "also older");
+  const limitError = "Text exceeds the project storage budget.";
+  restoreText("an older value", "also older", limitError);
   assert.equal(field.value, "a😀\nb\né");
+  assert.equal(error.textContent, "");
+  field.value = "oversized paste";
+  field.dispatchEvent(new Event("input"));
+  restoreText("oversized paste", "a😀\nb\né", limitError);
+  assert.equal(field.value, "a😀\nb\né");
+  assert.equal(error.textContent, limitError);
   showTextEditor(false, false);
   assert.equal(panel.hidden, true);
   canvas.focus();
@@ -62,6 +73,7 @@ test("touch release focuses text and close returns the latest draft", () => {
   assert.equal(document.activeElement, field);
   field.value += "!";
   field.dispatchEvent(new Event("input"));
+  assert.equal(error.textContent, "");
   actions.children[0].focus();
   showTextEditor(true, true);
   assert.equal(document.activeElement, actions.children[0]);
@@ -69,7 +81,8 @@ test("touch release focuses text and close returns the latest draft", () => {
   assert.equal(closeTextEditor(), "a😀\nb\né!");
   assert.equal(document.activeElement, canvas);
   assert.deepEqual(events, [
-    [0, "a😀\nb\né"], [0, "a😀\nb\né!"], [1, ""], [3, ""],
+    [0, "a😀\nb\né"], [0, "oversized paste"], [0, "a😀\nb\né!"],
+    [1, ""], [3, ""],
   ]);
   assert.deepEqual(fields, []);
   release(17);
@@ -78,7 +91,7 @@ test("touch release focuses text and close returns the latest draft", () => {
   window.ontouchend = null;
   openTextEditor("", 0, 10_000, 18n, notify);
   const [touchPanel] = fields;
-  const [touchField] = touchPanel.children;
+  const [touchField] = touchPanel.children[0].children;
   release(18);
   assert.equal(document.activeElement, canvas);
   const end = new Event("touchend");

@@ -20,7 +20,7 @@ extern "C" {
     #[wasm_bindgen(js_name = showTextEditor)]
     pub(super) fn set_visible(visible: bool, restore_focus: bool);
     #[wasm_bindgen(js_name = restoreText)]
-    fn restore_text(rejected: &str, previous: &str);
+    fn restore_text(rejected: &str, previous: &str, message: &str);
 }
 
 #[derive(Clone, Debug)]
@@ -81,7 +81,7 @@ pub(super) fn update(state: &mut FastFill, id: u64, event: Event) {
     match event {
         Event::Input(value) => {
             if !state.replace_browser_text(&value) {
-                restore_text(&value, &state.text_content.text());
+                restore_text(&value, &state.text_content.text(), &state.status);
             }
         }
         Event::Accept => state.accept_text(),
