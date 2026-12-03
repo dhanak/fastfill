@@ -142,7 +142,12 @@ fn heading(
 }
 
 fn status_slot(state: &FastFill, width: f32) -> Element<'static, Message> {
-    if width < 400.0 {
+    if width < 400.0
+        || matches!(
+            state.project.operation,
+            super::project::Operation::ExportingPdf { .. }
+        )
+    {
         return Space::new().width(Fill).into();
     }
     let status = if state.status.is_empty() || state.status_is_error {
@@ -203,6 +208,7 @@ fn notifications(state: &FastFill) -> Option<Element<'_, Message>> {
             progress, cancel, ..
         } => Some((
             *progress,
+            None,
             "Cancel PDF import",
             (!cancel.load(std::sync::atomic::Ordering::Relaxed))
                 .then_some(Message::CancelPdfImport),
@@ -211,21 +217,26 @@ fn notifications(state: &FastFill) -> Option<Element<'_, Message>> {
             progress, cancel, ..
         } => Some((
             *progress,
+            (!state.status_is_error && !state.status.is_empty())
+                .then_some(state.status.as_str()),
             "Cancel PDF export",
             (!cancel.load(std::sync::atomic::Ordering::Relaxed))
                 .then_some(Message::CancelPdfExport),
         )),
         _ => None,
     };
-    if let Some((progress, label, message)) = pdf_progress {
+    if let Some((progress, status, label, message)) = pdf_progress {
+        let meter = Column::with_children(
+            status.map(|status| text(status).size(13).into()),
+        )
+        .push(progress_bar(0.0..=1.0, progress).girth(8).length(Fill))
+        .spacing(4)
+        .width(Fill);
         notices.push(
             container(
-                row![
-                    progress_bar(0.0..=1.0, progress).girth(8).length(Fill),
-                    action_button(label, message),
-                ]
-                .spacing(12)
-                .align_y(iced::Alignment::Center),
+                row![meter, action_button(label, message)]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
             )
             .padding(8)
             .style(container::bordered_box)
@@ -490,6 +501,80 @@ mod tests {
     use crate::app::{Message, controller};
     use iced::keyboard;
     use iced::widget::text_editor::{Binding, KeyPress, Status};
+
+    #[test]
+    fn export_banner_shows_each_source_at_phone_width() {
+        use crate::app::{FastFill, project::Operation};
+        use fastfill::pdf_import::PdfStage;
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::{Layout, layout, widget};
+        use iced::{Rectangle, Renderer, Size};
+
+        #[derive(Default)]
+        struct Labels(Vec<(String, Rectangle)>);
+
+        impl widget::Operation for Labels {
+            fn traverse(
+                &mut self,
+                operate: &mut dyn FnMut(&mut dyn widget::Operation),
+            ) {
+                operate(self);
+            }
+
+            fn text(
+                &mut self,
+                _: Option<&widget::Id>,
+                bounds: Rectangle,
+                text: &str,
+            ) {
+                self.0.push((text.into(), bounds));
+            }
+        }
+
+        let mut state = FastFill::default();
+        let _ = controller::update(&mut state, Message::ExportPdf);
+        let Operation::ExportingPdf { id, .. } = state.project.operation else {
+            panic!("expected an active PDF export");
+        };
+        let renderer =
+            iced::futures::executor::block_on(<Renderer as Headless>::new(
+                iced::Font::with_name("Fira Sans"),
+                iced::Pixels(16.0),
+                Some("tiny-skia"),
+            ))
+            .unwrap();
+        let phone = Size::new(320.0, 568.0);
+        for done in 0..2 {
+            let _ = controller::update(
+                &mut state,
+                Message::PdfExportProgress(id, done, 2, PdfStage::Interpreting),
+            );
+            let mut banner = super::notifications(&state).unwrap();
+            let mut tree = widget::Tree::new(banner.as_widget());
+            let node = banner.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(phone, phone),
+            );
+            let mut labels = Labels::default();
+            banner.as_widget_mut().operate(
+                &mut tree,
+                Layout::new(&node),
+                &renderer,
+                &mut labels,
+            );
+            let label_bounds = |label: &str| {
+                labels.0.iter().find(|(text, _)| text == label).unwrap().1
+            };
+            let status = label_bounds(&format!(
+                "Copying original PDF {} of 2…",
+                done + 1
+            ));
+            let cancel = label_bounds("Cancel PDF export");
+            assert!(status.x + status.width <= cancel.x);
+            assert!(cancel.x + cancel.width <= phone.width);
+        }
+    }
 
     #[test]
     fn formatting_keys_are_captured_once_without_inserting_letters() {

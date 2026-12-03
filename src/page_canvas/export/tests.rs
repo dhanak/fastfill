@@ -381,6 +381,47 @@ fn export_round_trips_page_order_dimensions_and_white_background() {
 }
 
 #[test]
+fn preserved_export_checks_cancellation_before_opening_each_source() {
+    let size = PageSize::new(72.0, 144.0);
+    let source = Arc::new(rotated_pdf_fixture(1.0));
+    let first = || {
+        blank(size).with_pdf(
+            PdfPageSource {
+                document: uuid::Uuid::from_u128(1),
+                page_index: 0,
+            },
+            source.clone(),
+            PageCorrection::default(),
+        )
+    };
+    let unreadable = blank(size).with_pdf(
+        PdfPageSource {
+            document: uuid::Uuid::from_u128(2),
+            page_index: 0,
+        },
+        Arc::new(Vec::new()),
+        PageCorrection::default(),
+    );
+    let mut checkpoints = Vec::new();
+    let result = iced::futures::executor::block_on(export_pdf(
+        vec![first(), first(), unreadable],
+        false,
+        async |done, total, stage| {
+            checkpoints.push((done, total, stage));
+            done == 0
+        },
+    ));
+    assert_eq!(result.unwrap_err(), "PDF export canceled.");
+    assert_eq!(
+        checkpoints,
+        [
+            (0, 2, PdfStage::Interpreting),
+            (1, 2, PdfStage::Interpreting)
+        ]
+    );
+}
+
+#[test]
 fn export_cancellation_discards_the_result_at_every_page_boundary() {
     for cancel_at in 0..=2 {
         let pages = (0..2).map(|_| blank(PageSize::new(72.0, 72.0))).collect();

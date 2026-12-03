@@ -1,8 +1,8 @@
 //! Copy PDF content and its resources without resampling the background.
 
-use super::{ExportPage, PageSize, png_stream, write_image};
+use super::{ExportPage, PageSize, png_stream, report, write_image};
 use fastfill::correction::PageCorrection;
-use fastfill::pdf_import::{MAX_PDF_BYTES, open_pdf};
+use fastfill::pdf_import::{MAX_PDF_BYTES, PdfStage, open_pdf};
 use fastfill::project::PageFilterSettings;
 use hayro_write::hayro_syntax::object::{Array, Dict, Object};
 use hayro_write::hayro_syntax::page::Page;
@@ -17,10 +17,11 @@ pub(super) struct Background {
     pub(super) transform: [f32; 6],
 }
 
-pub(super) fn extract(
+pub(super) async fn extract(
     pages: &[ExportPage],
     document: &mut Pdf,
     ids: &mut Ref,
+    progress: &mut impl AsyncFnMut(usize, usize, PdfStage) -> bool,
 ) -> Result<Vec<Option<Background>>, String> {
     let mut backgrounds = vec![None; pages.len()];
     let mut groups = BTreeMap::<_, Vec<_>>::new();
@@ -31,7 +32,8 @@ pub(super) fn extract(
             groups.entry(source.page.document).or_default().push(slot);
         }
     }
-    for slots in groups.values() {
+    for (done, slots) in groups.values().enumerate() {
+        report(progress, done, groups.len(), PdfStage::Interpreting).await?;
         let source_at =
             |i: usize| pages[i].source_pdf.as_ref().expect("grouped PDF pages");
         let pdf = open_pdf(source_at(slots[0]).bytes.clone())

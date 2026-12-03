@@ -39,6 +39,13 @@ pub(super) fn update(
                 && *active == *id
                 && !cancel.load(Ordering::Relaxed)
             {
+                if *phase == PdfStage::Interpreting {
+                    state.status = format!(
+                        "Copying original PDF {} of {total}…",
+                        done + 1
+                    );
+                    return Some(Task::none());
+                }
                 #[allow(clippy::cast_precision_loss)]
                 {
                     let step = if *phase == PdfStage::Encoding {
@@ -56,8 +63,6 @@ pub(super) fn update(
                     format!("PDF page {} of {total}: Compressing…", done + 1)
                 } else if *phase == PdfStage::Rasterizing {
                     format!("PDF page {} of {total}: Rendering…", done + 1)
-                } else if *phase == PdfStage::Interpreting {
-                    "Copying original PDF content…".into()
                 } else {
                     format!("Exporting PDF: {done} of {total} pages ready…")
                 };

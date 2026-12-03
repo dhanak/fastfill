@@ -88,12 +88,9 @@ pub(crate) async fn export_pdf(
     let sizes = (!preserve)
         .then(|| raster_plan(&pages, |_| None))
         .transpose()?;
-    let stage = if preserve {
-        PdfStage::Interpreting
-    } else {
-        PdfStage::Rasterizing
-    };
-    report(&mut progress, 0, pages.len(), stage).await?;
+    if !preserve {
+        report(&mut progress, 0, pages.len(), PdfStage::Rasterizing).await?;
+    }
     let mut document = Pdf::new();
     document.set_version(1, 7);
     let mut ids = Ref::new(1);
@@ -106,7 +103,8 @@ pub(crate) async fn export_pdf(
         .kids(page_ids.iter().copied())
         .count(i32::try_from(pages.len()).expect("bounded page count"));
     let backgrounds = if preserve {
-        preserved::extract(&pages, &mut document, &mut ids)?
+        preserved::extract(&pages, &mut document, &mut ids, &mut progress)
+            .await?
     } else {
         vec![None; pages.len()]
     };

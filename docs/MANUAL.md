@@ -175,8 +175,10 @@ storage budget.
 
 FastFill renders the selected PDF page on demand and keeps small thumbnails for
 the page rail. The preview resolution does not affect preserved PDF output.
-Browser PDF import and export update progress between processing stages and
-handle cancellation there; a complex individual stage can still take time.
+Browser PDF import and export report progress and check for cancellation
+between stages. The export banner shows which original PDF is being copied.
+Export yields between original PDFs. A complex individual stage can still take
+time.
 Errors and warnings can be dismissed manually and disappear after ten seconds.
 Imported photos honor their stored orientation automatically.
 
