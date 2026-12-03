@@ -264,6 +264,11 @@ pub(crate) fn run(startup_path: Option<std::path::PathBuf>) -> iced::Result {
     crate::appearance::initialize_fonts();
     let window = iced::window::Settings {
         maximized: true,
+        #[cfg(target_os = "linux")]
+        platform_specific: iced::window::settings::PlatformSpecific {
+            application_id: "fastfill".into(),
+            ..Default::default()
+        },
         ..iced::window::Settings::default()
     };
     #[cfg(target_os = "windows")]
