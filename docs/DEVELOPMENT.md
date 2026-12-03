@@ -259,13 +259,16 @@ Version tags never move. Rerunning a version workflow replaces that version's
 assets. Versions with a prerelease suffix do not become GitHub's latest release;
 stable versions do. Tag versions must match the package version in `Cargo.toml`.
 
-To release, update `Cargo.toml` and its package entry in `Cargo.lock`, commit
-and sign the change, then create and push the matching signed tag. For example,
-with the current package version:
+To release, update `Cargo.toml` and its package entry in `Cargo.lock`, then
+commit and sign the change. Read the package version from the release commit
+to create and push the matching signed tag:
 
 ```sh
-git tag -s v1.0.0-alpha.2 -m "FastFill 1.0.0-alpha.2"
-git push origin v1.0.0-alpha.2
+version=$(git show HEAD:Cargo.toml |
+  awk -F '"' '/^version[[:space:]]*=/ {print $2; exit}')
+test -n "$version" &&
+  git tag -s "v$version" -m "FastFill $version" &&
+  git push origin "v$version"
 ```
 
 GitHub Pages uses the existing `github-pages` environment and account domain.
