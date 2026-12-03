@@ -104,7 +104,7 @@ pub(super) fn text_format_shortcut(
 
 impl FastFill {
     pub(super) fn canvas_text_editable(&self) -> bool {
-        self.browser_text.is_none()
+        self.browser_text.is_none() && !self.phone.is_open()
     }
 
     pub(super) fn cancel_interaction(&mut self) {

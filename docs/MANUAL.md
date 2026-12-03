@@ -45,7 +45,7 @@ and pan on the document. The header menu has undo, redo, fit and PDF export.
 Lift your drawing finger before opening the project menu.
 With a keyboard, Escape closes **Style** and discards a pending size or width.
 Undo and Redo discard a pending number and keep **Style** open.
-Annotation shortcuts pause while a sheet is open.
+Annotation shortcuts and canvas text editing pause while a sheet is open.
 
 With **Text** active, tap the page to open the phone keyboard and a text field.
 Use the keyboard's return key for line breaks, **Done** to keep the edit, or

@@ -235,6 +235,75 @@ fn sheets_block_background_delete_and_keep_the_style_delete_action() {
 }
 
 #[test]
+fn style_font_size_step_leaves_canvas_text_unfocused_until_close() {
+    use crate::app::text_controls;
+    use iced::futures::{StreamExt, executor::block_on};
+    use iced::keyboard::{self, Key, Location, Modifiers, key};
+
+    let mut state = FastFill::default();
+    let _ = update(&mut state, Message::SetTool(Tool::Text));
+    let _ = update(
+        &mut state,
+        Message::DrawPressed(Pointer::Mouse, PagePoint::new(90.0, 70.0), 1.0),
+    );
+    crate::app::tests::paste_text(&mut state, "Before");
+    let _ = update(&mut state, show(Sheet::Style));
+    let step = Message::FontSize(text_controls::Event::Step(1));
+    let focus = update(&mut state, step);
+
+    let renderer = renderer();
+    let window = Size::new(390.0, 844.0);
+    let type_after = |state: &FastFill, task: Task<Message>| {
+        let mut phone = view(state, window);
+        let (mut tree, node) = layout(&mut phone, &renderer, window);
+        if let Some(mut actions) = iced_runtime::task::into_stream(task) {
+            while let Some(action) = block_on(actions.next()) {
+                if let iced_runtime::Action::Widget(mut operation) = action {
+                    phone.as_widget_mut().operate(
+                        &mut tree,
+                        Layout::new(&node),
+                        &renderer,
+                        operation.as_mut(),
+                    );
+                }
+            }
+        }
+        let mut messages = Vec::new();
+        phone.as_widget_mut().update(
+            &mut tree,
+            &Input::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Character("x".into()),
+                modified_key: Key::Character("x".into()),
+                physical_key: key::Physical::Code(key::Code::KeyX),
+                location: Location::Standard,
+                modifiers: Modifiers::empty(),
+                text: Some("x".into()),
+                repeat: false,
+            }),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut iced::advanced::Shell::new(&mut messages),
+            &node.bounds(),
+        );
+        messages
+    };
+    assert!(type_after(&state, focus).is_empty());
+    crate::app::tests::paste_text(&mut state, "Queued canvas edit");
+    let _ = update(&mut state, Message::AcceptText);
+    assert_eq!(state.annotations().text_preview().unwrap().text, "Before");
+
+    let focus = update(&mut state, Message::Phone(Event::Close));
+    let messages = type_after(&state, focus);
+    assert!(matches!(messages.as_slice(), [Message::TextAction(_)]));
+    for message in messages {
+        let _ = update(&mut state, message);
+    }
+    assert_eq!(state.annotations().text_preview().unwrap().text, "Beforex");
+}
+
+#[test]
 fn style_round_trip_keeps_browser_text_in_control_of_the_draft() {
     let mut state = FastFill::default();
     let _ = update(&mut state, Message::SetTool(Tool::Text));
