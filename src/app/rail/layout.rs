@@ -1,6 +1,6 @@
 //! One content-space layout for painting, hit-testing, scrolling and motion.
 
-use super::{FastFill, Rail, WIDTH};
+use super::{FastFill, Rail, SCROLLBAR_WIDTH, WIDTH};
 use crate::app::pages::EditorPage;
 use iced::{Point, Rectangle, Size, Vector};
 
@@ -38,7 +38,7 @@ pub(super) fn paper_bounds(card: Rectangle, size: Size) -> Rectangle {
                 + PADDING
                 + (card.width - NUMBER_WIDTH - 2.0 * PADDING - size.width)
                     / 2.0,
-            card.y + PADDING,
+            card.y + (card.height - size.height) / 2.0,
         ),
         size,
     )
@@ -49,8 +49,7 @@ pub(super) fn number_position(card: Rectangle) -> Point {
 }
 
 impl Layout {
-    pub(super) fn new(app: &FastFill, width: f32) -> Self {
-        // The scrollbar overlays cards without reserving a permanent gutter.
+    pub(super) fn new(app: &FastFill, width: f32, height: f32) -> Self {
         let width = (width - 2.0).max(1.0);
         let mut cards = app
             .pages
@@ -71,10 +70,20 @@ impl Layout {
             order.insert(drag.target, index);
             drag.source
         });
-        let mut total = 0.0;
+        let mut next_top = 0.0;
         for &index in &order {
-            cards[index].y += total;
-            total += cards[index].height + GAP;
+            cards[index].y += next_top;
+            next_top += cards[index].height + GAP;
+        }
+        let total = order.last().map_or(0.0, |&index| {
+            let last = cards[index];
+            last.y + last.height
+        });
+        // Keep row heights stable when the scrollbar gutter narrows cards.
+        if total > height {
+            for card in &mut cards {
+                card.width = (width - SCROLLBAR_WIDTH).max(1.0);
+            }
         }
         Self {
             cards,
@@ -118,12 +127,12 @@ pub(in crate::app) fn page_top(app: &FastFill, index: usize) -> f32 {
         .borrow()
         .bounds
         .map_or(WIDTH - 16.0, |bounds| bounds.width);
-    Layout::new(app, width).original_top(index)
+    Layout::new(app, width, f32::INFINITY).original_top(index)
 }
 
 impl Rail<'_> {
     pub(super) fn layout(&self, bounds: Rectangle) -> Layout {
-        Layout::new(self.app, bounds.width)
+        Layout::new(self.app, bounds.width, bounds.height)
     }
 
     pub(super) fn scroll_thumb_height(&self, bounds: Rectangle) -> f32 {

@@ -15,7 +15,7 @@ pub(super) use view::{overlay, thumbnail, view};
 
 // Three 40px actions, two 8px gaps and 8px padding on both sides.
 pub(super) const WIDTH: f32 = 152.0;
-const SCROLLBAR_WIDTH: f32 = 8.0;
+const SCROLLBAR_WIDTH: f32 = 16.0;
 const SCROLLBAR_IDLE: Duration = Duration::from_millis(750);
 const DRAG_THRESHOLD: f32 = 4.0;
 

@@ -150,7 +150,7 @@ fn portrait_landscape_and_blank_previews_fill_the_space_after_the_number() {
         assert!(paper.x + paper.width <= card.x + card.width - 5.9);
         assert!(paper.y >= card.y + 6.0);
         assert!(paper.y + paper.height <= card.y + card.height - 5.9);
-        assert_eq!(paper.y, card.y + 6.0);
+        assert!((paper.center_y() - card.center_y()).abs() < 0.001);
         assert!(
             (paper.width / paper.height - size.width / size.height).abs()
                 < 0.001

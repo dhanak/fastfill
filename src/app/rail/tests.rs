@@ -77,7 +77,8 @@ fn touch_scrollbar_and_thumbnail_drag_use_separate_actions() {
         }),
         moved,
     );
-    assert!((app.page_scroll - 60.0).abs() < 0.01);
+    let expected = 40.0 * 484.0 / BOUNDS.height;
+    assert!((app.page_scroll - expected).abs() < 0.01);
     assert!(app.dragged_page.is_none());
     event(
         &mut app,

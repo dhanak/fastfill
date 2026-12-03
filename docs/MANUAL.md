@@ -19,8 +19,9 @@ thumbnail to reorder; drop outside the rail or press Escape to cancel. The page
 menu also moves the current page one place earlier or later. **Delete page**
 asks for confirmation.
 
-The rail scrollbar appears while scrolling or when you move to the right edge.
-It fades out after a brief pause.
+When pages overflow the rail, a gutter appears on the right. Drag in the gutter
+to scroll by touch. The scrollbar brightens while scrolling or hovering at the
+edge, then fades to a visible idle thumb.
 
 ![Main window with the Text tool active beside a sample form](screenshots/workspace.png)
 

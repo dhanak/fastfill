@@ -58,6 +58,52 @@ fn scrollbar_fades_after_wheel_or_thumb_use() {
 }
 
 #[test]
+fn overflow_reserves_a_visible_touch_gutter_without_changing_row_height() {
+    let mut app = three_pages();
+    app.page_scroll = 0.0;
+    let rail = Rail { app: &app };
+    let fit_bounds = Rectangle {
+        height: 488.0,
+        ..BOUNDS
+    };
+    let fit = rail.layout(fit_bounds);
+    assert_eq!(fit.total, 484.0);
+    assert_eq!(rail.max_offset(fit_bounds), 0.0);
+    let overflow = rail.layout(BOUNDS);
+    for (full, narrow) in fit.cards.iter().zip(&overflow.cards) {
+        assert_eq!((full.y, full.height), (narrow.y, narrow.height));
+        assert_eq!(narrow.width, full.width - SCROLLBAR_WIDTH);
+    }
+
+    let pixels = crate::app::tests::render_themed_element(
+        canvas(rail).width(136).height(328).into(),
+        Size::new(136, 328),
+        1,
+        1.0,
+        &Theme::Light,
+        mouse::Cursor::Unavailable,
+    );
+    let pixel = |x: usize| {
+        let offset = (30 * 136 + x) * 4;
+        &pixels[offset..offset + 4]
+    };
+    assert_ne!(pixel(128), pixel(122));
+
+    let point = Point::new(BOUNDS.x + BOUNDS.width - 12.0, BOUNDS.y + 30.0);
+    let mut input = RailState::default();
+    pointer(&mut app, &mut input, Pointer::Touch(1), Phase::Press, point);
+    pointer(
+        &mut app,
+        &mut input,
+        Pointer::Touch(1),
+        Phase::Move,
+        Point::new(point.x, point.y + 30.0),
+    );
+    assert!(app.page_scroll > 0.0);
+    assert!(app.dragged_page.is_none());
+}
+
+#[test]
 fn moving_source_becomes_a_full_card_gap_at_both_dpi_scales() {
     let mut app = three_pages();
     app.page_scroll = 0.0;

@@ -1,8 +1,8 @@
 //! Rail controls, thumbnail cards and the non-interactive floating layer.
 
-use super::WIDTH;
 use super::layout::{number_position, page_size, paper_bounds};
 use super::{FastFill, ImagePicker, Message, Rail};
+use super::{SCROLLBAR_WIDTH, WIDTH};
 use crate::app::pages::EditorPage;
 use crate::appearance::{self, accent};
 use crate::icons::Glyph;
@@ -197,11 +197,11 @@ pub(super) fn draw(
         );
     }
     let total = layout.total;
-    if scrollbar_opacity > 0.0 && total > bounds.height && bounds.height > 0.0 {
+    if total > bounds.height && bounds.height > 0.0 {
         let height = rail.scroll_thumb_height(bounds);
         let top = rail.offset(bounds) / (total - bounds.height)
             * (bounds.height - height);
-        let x = bounds.width - 6.0;
+        let x = bounds.width - SCROLLBAR_WIDTH / 2.0 - 2.0;
         frame.fill_rectangle(
             Point::new(x, 0.0),
             Size::new(4.0, bounds.height),
@@ -220,7 +220,7 @@ pub(super) fn draw(
                 .primary
                 .base
                 .color
-                .scale_alpha(scrollbar_opacity),
+                .scale_alpha(0.5 + 0.5 * scrollbar_opacity),
         );
     }
     vec![frame.into_geometry()]
