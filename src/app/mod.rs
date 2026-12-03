@@ -211,6 +211,7 @@ pub(crate) enum Message {
     AskDeletePage,
     ConfirmDeletePage,
     SetTool(Tool),
+    KeyboardShortcut(Box<Message>),
     SelectAll,
     Undo,
     Redo,
@@ -422,6 +423,7 @@ fn app_event(
                 palette::shortcut(key, modifiers)
             } else {
                 shortcut_message(key, modifiers, status)
+                    .map(|message| Message::KeyboardShortcut(Box::new(message)))
             }
         }
         iced::Event::Window(iced::window::Event::Resized(size)) => {

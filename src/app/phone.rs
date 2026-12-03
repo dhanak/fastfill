@@ -99,6 +99,13 @@ fn available(state: &FastFill) -> bool {
     super::project_view::enabled(state) && super::help::can_open(state)
 }
 
+pub(super) fn discard_style_draft(state: &mut FastFill) {
+    if state.phone.sheet == Some(Sheet::Style) {
+        state.clear_font_size_input();
+        state.clear_stroke_width_input();
+    }
+}
+
 pub(super) fn update(
     state: &mut FastFill,
     message: &Message,

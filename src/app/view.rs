@@ -439,7 +439,9 @@ fn text_key_binding(
         && let Some(message) =
             super::controller::text_format_shortcut(&key.key, key.modifiers)
     {
-        return Some(text_editor::Binding::Custom(message));
+        return Some(text_editor::Binding::Custom(Message::KeyboardShortcut(
+            Box::new(message),
+        )));
     }
     if accepts_text(&key.key, key.modifiers) {
         return Some(text_editor::Binding::Custom(Message::AcceptText));
@@ -592,13 +594,13 @@ mod tests {
                 text: Some(letter.into()),
                 status: Status::Focused { is_hovered: false },
             };
-            let Some(Binding::Custom(message)) =
+            let Some(Binding::Custom(Message::KeyboardShortcut(message))) =
                 text_key_binding(event.clone())
             else {
                 panic!("formatting must consume the key without typing");
             };
             assert_eq!(
-                std::mem::discriminant(&message),
+                std::mem::discriminant(message.as_ref()),
                 std::mem::discriminant(&expected)
             );
             assert!(

@@ -147,6 +147,38 @@ fn swipe_over_thumbnail_scrolls_then_tap_selects_a_new_page() {
 }
 
 #[test]
+fn sheets_block_background_delete_and_keep_the_style_delete_action() {
+    use crate::app::tests::annotated_page;
+    use iced::keyboard::{self, Key, Location, Modifiers, key};
+
+    let mut state = annotated_page();
+    assert!(state.annotations().has_selection());
+    let delete = crate::app::normal_event(
+        Input::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key::Named::Delete),
+            modified_key: Key::Named(key::Named::Delete),
+            physical_key: key::Physical::Code(key::Code::Delete),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }),
+        iced::event::Status::Ignored,
+        iced::window::Id::unique(),
+    )
+    .unwrap();
+    for sheet in [Sheet::Pages { columns: 2 }, Sheet::Style] {
+        let _ = update(&mut state, show(sheet));
+        let _ = update(&mut state, delete.clone());
+        assert_eq!(state.phone.sheet, Some(sheet));
+        assert!(state.annotations().has_selection());
+    }
+    let _ = update(&mut state, Message::DeleteSelected);
+    assert!(state.annotations().is_empty());
+    assert_eq!(state.phone.sheet, Some(Sheet::Style));
+}
+
+#[test]
 fn style_escape_discards_numeric_drafts_and_close_applies_them() {
     use crate::app::{stroke_controls, text_controls};
 
@@ -188,6 +220,53 @@ fn style_escape_discards_numeric_drafts_and_close_applies_them() {
             state.annotations().current_style().unwrap().stroke_width,
             if apply { 15.0 } else { initial_width },
         );
+    }
+}
+
+#[test]
+fn style_undo_and_redo_discard_numeric_drafts_without_changing_history() {
+    use crate::app::tests::annotated_page;
+    use crate::app::{stroke_controls, text_controls};
+    use fastfill::annotations::AnnotationColor;
+
+    for (tool, draft) in [
+        (
+            Tool::Text,
+            Message::FontSize(text_controls::Event::Input("48".into())),
+        ),
+        (
+            Tool::Rectangle,
+            Message::StrokeWidth(stroke_controls::Event::Input("15".into())),
+        ),
+    ] {
+        let mut state = annotated_page();
+        assert!(state.annotations_mut().set_color(AnnotationColor::Blue));
+        let _ = update(&mut state, Message::Undo);
+        assert!(state.annotations().can_undo());
+        assert!(state.annotations().can_redo());
+        let original = state.annotations().shapes().next().unwrap().clone();
+        let _ = update(&mut state, Message::SetTool(tool));
+        let format = state.annotations().current_text_format();
+        let style = state.annotations().current_style();
+        let _ = update(&mut state, show(Sheet::Style));
+        for shortcut in [Message::Undo, Message::Redo] {
+            let _ = update(&mut state, draft.clone());
+            assert!(
+                state.font_size_input.is_some()
+                    || state.stroke_width_input.is_some()
+            );
+            let shortcut = Message::KeyboardShortcut(Box::new(shortcut));
+            let _ = update(&mut state, shortcut.clone());
+            assert!(state.font_size_input.is_none());
+            assert!(state.stroke_width_input.is_none());
+            assert_eq!(state.phone.sheet, Some(Sheet::Style));
+            let _ = update(&mut state, shortcut);
+            assert_eq!(state.annotations().shapes().next(), Some(&original));
+        }
+        let _ = update(&mut state, Message::Phone(Event::Close));
+        assert_eq!(state.annotations().current_text_format(), format);
+        assert_eq!(state.annotations().current_style(), style);
+        assert_eq!(state.annotations().shapes().next(), Some(&original));
     }
 }
 
