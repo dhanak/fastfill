@@ -12,16 +12,15 @@ fn oversized_flattened_batches_use_the_highest_dpi_that_fits() {
     let pages: Vec<_> = (0..24)
         .map(|_| blank(PageSize::new(612.0, 792.0)))
         .collect();
-    let flattened = raster_plan(&pages, |_| None).unwrap();
+    let flattened =
+        raster_plan(&pages, |index| (pages[index].size, false)).unwrap();
     assert!(flattened.iter().all(|raster| {
         let raster = raster.unwrap();
         (raster.scale, raster.dimensions) == (298.0 / 72.0, (2_533, 3_278))
     }));
 
-    let mixed = raster_plan(&pages, |index| {
-        (index == 0).then_some(PageSize::new(612.0, 792.0))
-    })
-    .unwrap();
+    let mixed =
+        raster_plan(&pages, |index| (pages[index].size, index == 0)).unwrap();
     assert!(mixed[0].is_none());
     assert!(mixed[1..].iter().all(|raster| {
         let raster = raster.unwrap();
@@ -108,7 +107,7 @@ fn large_preserved_overlay_uses_highest_dpi_within_image_limit() {
     annotations.begin(Pointer::Mouse, Point::new(54.0, 54.0), editor_size);
     assert!(annotations.finish(Pointer::Mouse, Point::new(66.0, 66.0), false));
     let page = ExportPage::new(editor_size, None, &annotations);
-    let rasters = raster_plan(&[page], |_| Some(physical_size)).unwrap();
+    let rasters = raster_plan(&[page], |_| (physical_size, true)).unwrap();
     let overlay = rasters[0].unwrap();
     assert_eq!(overlay.dimensions, (6_120, 8_160));
     assert!((overlay.scale - 10.0).abs() < 0.001);
@@ -378,6 +377,204 @@ fn export_round_trips_page_order_dimensions_and_white_background() {
     assert_eq!(pages[1].pixels.dimensions(), (600, 300));
     assert_eq!(pages[0].pixels.get_pixel(150, 300).0, [220, 32, 32, 255]);
     assert_eq!(pages[1].pixels.get_pixel(300, 150).0, [255; 4]);
+}
+
+#[test]
+fn overflowing_source_group_falls_back_without_spending_copy_budget() {
+    let data = Arc::new(rotated_pdf_fixture(1.0));
+    let page = |document| {
+        blank(PageSize::new(72.0, 144.0)).with_pdf(
+            PdfPageSource {
+                document: uuid::Uuid::from_u128(document),
+                page_index: 0,
+            },
+            data.clone(),
+            PageCorrection::default(),
+        )
+    };
+    let mut baseline = Pdf::new();
+    let mut baseline_ids = Ref::new(1);
+    let mut progress = async |_, _, _| true;
+    iced::futures::executor::block_on(preserved::extract(
+        &[page(1), page(3)],
+        &mut baseline,
+        &mut baseline_ids,
+        usize::MAX,
+        &mut progress,
+    ))
+    .unwrap();
+
+    let pages = [page(1), page(2), page(2), page(3)];
+    let mut output = Pdf::new();
+    let mut ids = Ref::new(1);
+    let outputs = iced::futures::executor::block_on(preserved::extract(
+        &pages,
+        &mut output,
+        &mut ids,
+        baseline.len(),
+        &mut progress,
+    ))
+    .unwrap();
+    let preserved: Vec<_> = outputs
+        .iter()
+        .map(|page| page.background.is_some())
+        .collect();
+    assert_eq!(preserved, [true, false, false, true]);
+    let rasters =
+        raster_plan(&pages, |index| (outputs[index].size, preserved[index]))
+            .unwrap();
+    assert!(matches!(rasters.as_slice(), [None, Some(_), Some(_), None]));
+    assert_eq!(output.len(), baseline.len());
+    assert_eq!(ids, baseline_ids);
+}
+
+fn uncompressed_scan(image_height: i32) -> Arc<Vec<u8>> {
+    use pdf_writer::Finish as _;
+
+    let mut pdf = Pdf::new();
+    let [catalog, tree, page, image, stream] = [1, 2, 3, 4, 5].map(Ref::new);
+    let scan = Name(b"Scan");
+    pdf.catalog(catalog).pages(tree);
+    pdf.pages(tree).kids([page]).count(1);
+    let mut pdf_page = pdf.page(page);
+    pdf_page
+        .parent(tree)
+        .contents(stream)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, 72.0, 72.0));
+    pdf_page.resources().x_objects().pair(scan, image);
+    pdf_page.finish();
+    let image_bytes = vec![255; 64 * usize::try_from(image_height).unwrap()];
+    pdf.image_xobject(image, &image_bytes)
+        .width(64)
+        .height(image_height)
+        .bits_per_component(8)
+        .color_space()
+        .device_gray();
+    let mut content = Content::new();
+    content
+        .transform([72.0, 0.0, 0.0, 72.0, 0.0, 0.0])
+        .x_object(scan);
+    pdf.stream(stream, &content.finish());
+    Arc::new(pdf.finish())
+}
+
+#[test]
+fn mixed_export_retries_once_when_rasters_exceed_cap() {
+    use hayro_write::hayro_syntax::object::Name as PdfName;
+
+    let page = |document, image_height| {
+        blank(PageSize::new(72.0, 72.0)).with_pdf(
+            PdfPageSource {
+                document: uuid::Uuid::from_u128(document),
+                page_index: 0,
+            },
+            uncompressed_scan(image_height),
+            PageCorrection::default(),
+        )
+    };
+    let pages = [page(1, 44), page(2, 24)];
+    let limit = 4_096;
+    let mut encoded = Vec::new();
+    let bytes = iced::futures::executor::block_on(export_with_limit(
+        &pages,
+        false,
+        limit,
+        &mut async |done, _, phase| {
+            if phase == PdfStage::Encoding {
+                encoded.push(done);
+            }
+            true
+        },
+    ))
+    .unwrap();
+    assert_eq!(encoded, [1, 0]);
+    assert!(bytes.len() <= limit);
+    let output = open_pdf(bytes).unwrap();
+    let form = PdfName::new_unescaped(b"Source");
+    assert!(output.pages()[0].resources().get_x_object(&form).is_none());
+    assert!(output.pages()[1].resources().get_x_object(&form).is_some());
+}
+
+#[test]
+fn copy_budget_fallback_keeps_the_cropped_and_rotated_print_size() {
+    use hayro_write::hayro_syntax::object::Name as PdfName;
+
+    let editor_size = PageSize::new(612.0, 306.0);
+    let mut correction = PageCorrection {
+        rotation_quarter_turns: 1,
+        ..PageCorrection::default()
+    };
+    correction.crop.top_right.x = 0.5;
+    correction.crop.bottom_right.x = 0.5;
+    let mut annotations = Annotations::default();
+    annotations.set_tool(Tool::Rectangle);
+    annotations.set_filled(true);
+    annotations.begin(Pointer::Mouse, Point::new(306.0, 102.0), editor_size);
+    assert!(annotations.finish(
+        Pointer::Mouse,
+        Point::new(408.0, 204.0),
+        false
+    ));
+    let page = |document, image_height| {
+        ExportPage::new(editor_size, None, &annotations).with_pdf(
+            PdfPageSource {
+                document: uuid::Uuid::from_u128(document),
+                page_index: 0,
+            },
+            uncompressed_scan(image_height),
+            correction,
+        )
+    };
+    let pages = [page(1, 44), page(2, 24)];
+    let attempt = iced::futures::executor::block_on(export_attempt(
+        &pages,
+        false,
+        MAX_PDF_BYTES,
+        4_096,
+        &mut async |_, _, _| true,
+    ))
+    .unwrap();
+    let ExportAttempt::Complete(bytes) = attempt else {
+        panic!("expected a completed mixed export");
+    };
+    let pdf = open_pdf(bytes).unwrap();
+    assert!(
+        pdf.pages()
+            .iter()
+            .all(|page| page.render_dimensions() == (72.0, 36.0))
+    );
+    let source = PdfName::new_unescaped(b"Source");
+    assert!(pdf.pages()[0].resources().get_x_object(&source).is_some());
+    let flattened = pdf.pages()[1].resources();
+    assert!(flattened.get_x_object(&source).is_none());
+    let image = flattened
+        .get_x_object(&PdfName::new_unescaped(b"Image"))
+        .unwrap();
+    assert_eq!(image.dict().get::<u32>(b"Width"), Some(300));
+    assert_eq!(image.dict().get::<u32>(b"Height"), Some(150));
+    let pixels =
+        fastfill::pdf_import::raster_pdf_page(&pdf, 1, (72, 36)).unwrap();
+    assert_eq!(pixels.get_pixel(42, 18).0, [0, 0, 0, 255]);
+    assert_eq!(pixels.get_pixel(10, 10).0, [255; 4]);
+}
+
+#[test]
+fn finished_pdf_trailer_counts_toward_the_size_limit() {
+    let pages = [blank(PageSize::new(72.0, 72.0))];
+    let run = |limit| {
+        iced::futures::executor::block_on(export_with_limit(
+            &pages,
+            false,
+            limit,
+            &mut async |_, _, _| true,
+        ))
+    };
+    let size = run(MAX_PDF_BYTES).unwrap().len();
+    assert!(run(size).is_ok());
+    assert_eq!(
+        run(size - 1).unwrap_err(),
+        "Exported PDF exceeds the 100 MiB limit.",
+    );
 }
 
 #[test]

@@ -1,8 +1,10 @@
 //! Copy PDF content and its resources without resampling the background.
 
-use super::{ExportPage, PageSize, png_stream, report, write_image};
+use super::{
+    ExportPage, OutputPage, PageSize, png_stream, report, write_image,
+};
 use fastfill::correction::PageCorrection;
-use fastfill::pdf_import::{MAX_PDF_BYTES, PdfStage, open_pdf};
+use fastfill::pdf_import::{PdfStage, open_pdf};
 use fastfill::project::PageFilterSettings;
 use hayro_write::hayro_syntax::object::{Array, Dict, Object};
 use hayro_write::hayro_syntax::page::Page;
@@ -13,7 +15,6 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
 pub(super) struct Background {
     pub(super) object: Ref,
-    pub(super) size: PageSize,
     pub(super) transform: [f32; 6],
 }
 
@@ -21,9 +22,10 @@ pub(super) async fn extract(
     pages: &[ExportPage],
     document: &mut Pdf,
     ids: &mut Ref,
+    byte_limit: usize,
     progress: &mut impl AsyncFnMut(usize, usize, PdfStage) -> bool,
-) -> Result<Vec<Option<Background>>, String> {
-    let mut backgrounds = vec![None; pages.len()];
+) -> Result<Vec<OutputPage>, String> {
+    let mut outputs: Vec<_> = pages.iter().map(OutputPage::flattened).collect();
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (slot, page) in pages.iter().enumerate() {
         if let Some(source) = &page.source_pdf
@@ -98,31 +100,34 @@ pub(super) async fn extract(
                 &queries,
             )
         };
+        let mut next_id = *ids;
         #[cfg(not(target_arch = "wasm32"))]
         let copied =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                copy(ids)
+                copy(&mut next_id)
             }))
             .map_err(|_| "Could not copy the original PDF page content.")?;
         #[cfg(target_arch = "wasm32")]
-        let copied = copy(ids);
+        let copied = copy(&mut next_id);
         let copied = copied.map_err(|_| "Could not copy the PDF pages.")?;
+        let fits =
+            document.len().saturating_add(copied.chunk.len()) <= byte_limit;
         for ((slot, size, transform), object) in
             placements.into_iter().zip(copied.root_refs)
         {
             let object = object.map_err(|_| "Could not copy a PDF page.")?;
-            backgrounds[slot] = Some(Background {
-                object,
-                size,
-                transform,
-            });
+            outputs[slot].size = size;
+            if fits {
+                outputs[slot].background =
+                    Some(Background { object, transform });
+            }
         }
-        if document.len().saturating_add(copied.chunk.len()) > MAX_PDF_BYTES {
-            return Err("Exported PDF exceeds the 100 MiB limit.".into());
+        if fits {
+            *ids = next_id;
+            document.extend(&copied.chunk);
         }
-        document.extend(&copied.chunk);
     }
-    Ok(backgrounds)
+    Ok(outputs)
 }
 
 pub(super) fn can_preserve(correction: PageCorrection) -> bool {

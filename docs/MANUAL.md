@@ -150,6 +150,10 @@ original physical scale. FastFill annotations appear on top as a transparent
 overlay sized to the exported page. Overlays render at up to 300 DPI within the
 per-image raster limit. Perspective corrections, color adjustments and some PDFs
 with existing interactive or document-level features use flattened export.
+FastFill flattens a source at its physical page size if copying it would exceed
+the 100 MiB export limit.
+If an export with copied content still exceeds the limit, FastFill retries once
+with less space for copies. The finished PDF must fit the limit.
 
 Flattened pages render at up to 300 DPI, reduced as needed to fit per-image and
 batch raster limits. They use high-quality JPEG (quality 95) or lossless

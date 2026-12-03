@@ -39,6 +39,21 @@ struct PdfSource {
 }
 
 #[derive(Clone, Copy)]
+struct OutputPage {
+    size: PageSize,
+    background: Option<preserved::Background>,
+}
+
+impl OutputPage {
+    fn flattened(page: &ExportPage) -> Self {
+        Self {
+            size: page.size,
+            background: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Raster {
     dimensions: (u32, u32),
     scale: f32,
@@ -86,16 +101,51 @@ pub(crate) async fn export_pdf(
     lossless: bool,
     mut progress: impl AsyncFnMut(usize, usize, PdfStage) -> bool,
 ) -> Result<Vec<u8>, String> {
+    export_with_limit(&pages, lossless, MAX_PDF_BYTES, &mut progress).await
+}
+
+enum ExportAttempt {
+    Complete(Vec<u8>),
+    TooLarge { retry_copy_limit: Option<usize> },
+}
+
+async fn export_with_limit(
+    pages: &[ExportPage],
+    lossless: bool,
+    byte_limit: usize,
+    progress: &mut impl AsyncFnMut(usize, usize, PdfStage) -> bool,
+) -> Result<Vec<u8>, String> {
     if pages.is_empty() || pages.len() > MAXIMUM_PAGES {
         return Err("PDF export requires between 1 and 100 pages.".into());
     }
-    let preserve = !lossless && pages.iter().any(|p| p.source_pdf.is_some());
-    let sizes = (!preserve)
-        .then(|| raster_plan(&pages, |_| None))
-        .transpose()?;
-    if !preserve {
-        report(&mut progress, 0, pages.len(), PdfStage::Rasterizing).await?;
+    let first =
+        export_attempt(pages, lossless, byte_limit, byte_limit, progress)
+            .await?;
+    let result = match first {
+        ExportAttempt::TooLarge {
+            retry_copy_limit: Some(copy_limit),
+        } => {
+            export_attempt(pages, lossless, byte_limit, copy_limit, progress)
+                .await?
+        }
+        result => result,
+    };
+    match result {
+        ExportAttempt::Complete(bytes) => Ok(bytes),
+        ExportAttempt::TooLarge { .. } => {
+            Err("Exported PDF exceeds the 100 MiB limit.".into())
+        }
     }
+}
+
+async fn export_attempt(
+    pages: &[ExportPage],
+    lossless: bool,
+    byte_limit: usize,
+    copy_limit: usize,
+    progress: &mut impl AsyncFnMut(usize, usize, PdfStage) -> bool,
+) -> Result<ExportAttempt, String> {
+    let preserve = !lossless && pages.iter().any(|p| p.source_pdf.is_some());
     let mut document = Pdf::new();
     document.set_version(1, 7);
     let mut ids = Ref::new(1);
@@ -107,23 +157,34 @@ pub(crate) async fn export_pdf(
         .pages(tree)
         .kids(page_ids.iter().copied())
         .count(i32::try_from(pages.len()).expect("bounded page count"));
-    let backgrounds = if preserve {
-        preserved::extract(&pages, &mut document, &mut ids, &mut progress)
+    let before_copy = document.len();
+    let outputs = if preserve {
+        preserved::extract(pages, &mut document, &mut ids, copy_limit, progress)
             .await?
     } else {
-        vec![None; pages.len()]
+        pages.iter().map(OutputPage::flattened).collect()
     };
-    let sizes = match sizes {
-        Some(sizes) => sizes,
-        None => raster_plan(&pages, |i| backgrounds[i].map(|page| page.size))?,
+    let after_copy = document.len();
+    let over_limit = |size| {
+        (size > byte_limit).then(|| ExportAttempt::TooLarge {
+            // Reserve the space already spent after copying on the retry.
+            retry_copy_limit: (after_copy > before_copy)
+                .then(|| byte_limit.saturating_sub(size - after_copy)),
+        })
     };
+    let sizes = raster_plan(pages, |i| {
+        (outputs[i].size, outputs[i].background.is_some())
+    })?;
+    if !preserve {
+        report(progress, 0, pages.len(), PdfStage::Rasterizing).await?;
+    }
     let mut renderer = None;
-    for (index, ((page, raster), background)) in
-        pages.iter().zip(sizes).zip(backgrounds).enumerate()
+    for (index, ((page, raster), output)) in
+        pages.iter().zip(sizes).zip(outputs).enumerate()
     {
+        let OutputPage { size, background } = output;
         if index > 0 || preserve {
-            report(&mut progress, index, pages.len(), PdfStage::Rasterizing)
-                .await?;
+            report(progress, index, pages.len(), PdfStage::Rasterizing).await?;
         }
         let image = if let Some(raster) = raster {
             if renderer.is_none() {
@@ -133,8 +194,7 @@ pub(crate) async fn export_pdf(
             let dimensions = raster.dimensions;
             let mut pixels =
                 draw_raster(renderer, page, raster, background.is_some())?;
-            report(&mut progress, index, pages.len(), PdfStage::Encoding)
-                .await?;
+            report(progress, index, pages.len(), PdfStage::Encoding).await?;
             let image = ids.bump();
             let mask = if background.is_some() {
                 Some(preserved::write_alpha(
@@ -164,41 +224,29 @@ pub(crate) async fn export_pdf(
             page_ids[index],
             tree,
             ids.bump(),
-            page.size,
+            size,
             background,
             image,
         );
-        if document.len() > MAX_PDF_BYTES {
-            return Err("Exported PDF exceeds the 100 MiB limit.".into());
+        if let Some(result) = over_limit(document.len()) {
+            return Ok(result);
         }
-        report(&mut progress, index + 1, pages.len(), PdfStage::Ready).await?;
+        report(progress, index + 1, pages.len(), PdfStage::Ready).await?;
     }
-    Ok(document.finish())
+    let bytes = document.finish();
+    Ok(over_limit(bytes.len()).unwrap_or(ExportAttempt::Complete(bytes)))
 }
 
 fn raster_plan(
     pages: &[ExportPage],
-    preserved_size: impl Fn(usize) -> Option<PageSize>,
+    output: impl Fn(usize) -> (PageSize, bool),
 ) -> Result<Vec<Option<Raster>>, String> {
-    let flattened = pages
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| preserved_size(*index).is_none())
-        .map(|(_, page)| (page.size.width, page.size.height));
-    let (sizes, dpi) = fit_raster_sizes(flattened, MAX_FLATTENED_PIXELS)
-        .ok_or("Flattened PDF pages exceed raster limits even at 72 DPI.")?;
-    let mut sizes = sizes.into_iter();
-    pages
+    let targets = pages
         .iter()
         .enumerate()
         .map(|(index, page)| {
-            let Some(size) = preserved_size(index) else {
-                return Ok(Some(Raster {
-                    dimensions: sizes.next().expect("planned flattened page"),
-                    scale: f32::from(dpi) / 72.0,
-                }));
-            };
-            if page.annotations.is_empty() {
+            let (size, preserved) = output(index);
+            if preserved && page.annotations.is_empty() {
                 return Ok(None);
             }
             // Fit the editor aspect within the PDF page; embedding spans it.
@@ -208,17 +256,42 @@ fn raster_plan(
             )
             .ok_or("PDF page dimensions are invalid.")?
             .page_rect();
-            let overlay =
-                (fit.width.min(size.width), fit.height.min(size.height));
-            let (overlay_sizes, overlay_dpi) =
-                fit_raster_sizes(std::iter::once(overlay), MAX_IMAGE_PIXELS)
-                    .ok_or(
-                        "Annotation overlay exceeds raster limits at 72 DPI.",
-                    )?;
+            let raster_size = PageSize::new(
+                fit.width.min(size.width),
+                fit.height.min(size.height),
+            );
+            Ok(Some((raster_size, preserved)))
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    let flattened =
+        targets.iter().flatten().filter_map(|&(size, preserved)| {
+            (!preserved).then_some((size.width, size.height))
+        });
+    let (sizes, flattened_dpi) =
+        fit_raster_sizes(flattened, MAX_FLATTENED_PIXELS).ok_or(
+            "Flattened PDF pages exceed raster limits even at 72 DPI.",
+        )?;
+    let mut sizes = sizes.into_iter();
+    pages
+        .iter()
+        .zip(targets)
+        .map(|(page, target)| {
+            let Some((size, preserved)) = target else {
+                return Ok(None);
+            };
+            let (dimensions, dpi) = if preserved {
+                let (overlays, dpi) = fit_raster_sizes(
+                    std::iter::once((size.width, size.height)),
+                    MAX_IMAGE_PIXELS,
+                )
+                .ok_or("Annotation overlay exceeds raster limits at 72 DPI.")?;
+                (overlays[0], dpi)
+            } else {
+                (sizes.next().expect("planned flattened page"), flattened_dpi)
+            };
             Ok(Some(Raster {
-                dimensions: overlay_sizes[0],
-                scale: fit.width / page.size.width
-                    * (f32::from(overlay_dpi) / 72.0),
+                dimensions,
+                scale: size.width / page.size.width * (f32::from(dpi) / 72.0),
             }))
         })
         .collect()
@@ -237,7 +310,6 @@ fn write_page(
 
     let source_name = Name(b"Source");
     let image_name = Name(b"Image");
-    let size = background.map_or(size, |source| source.size);
     let mut output = document.page(page);
     output.parent(tree).media_box(pdf_writer::Rect::new(
         0.0,
