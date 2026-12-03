@@ -1,11 +1,15 @@
 //! Line-width input; the spinner presentation is shared with font size.
 
 use super::{FastFill, Message, spinner};
+use fastfill::annotations::{
+    MAXIMUM_STORED_STROKE_WIDTH as MAX_WIDTH,
+    MINIMUM_STORED_STROKE_WIDTH as MIN_WIDTH,
+};
 use iced::{Element, Task};
 
 pub(crate) use super::spinner::Event;
 
-const INVALID_WIDTH: &str = "Line width must be a number from 1 to 20 px.";
+const INVALID_WIDTH: &str = "Line width must be a number from 0.25 to 40 px.";
 
 pub(super) fn view(
     state: &FastFill,
@@ -17,17 +21,16 @@ pub(super) fn view(
     let value = state
         .stroke_width_input
         .clone()
-        .unwrap_or_else(|| spinner::DisplayValue(width).to_string());
-    let current = parse_width(&value).unwrap_or(width);
+        .unwrap_or_else(|| ((width * 100.0).round() / 100.0).to_string());
     spinner::view(
         &spinner::Config {
             id: "stroke-width-input",
             value,
-            placeholder: "1–20",
+            placeholder: "0.25–40",
             unit: "px",
-            current,
-            min: 1.0,
-            max: 20.0,
+            current: input_width(state, width),
+            min: MIN_WIDTH,
+            max: MAX_WIDTH,
             stacked,
             invalid: state
                 .stroke_width_input
@@ -87,14 +90,15 @@ pub(super) fn update(
         }
         Event::Step(direction) => {
             let current = input_width(state, style.stroke_width);
-            let width = spinner::step(current, *direction, 1.0, 20.0);
+            let width =
+                spinner::step(current, *direction, MIN_WIDTH, MAX_WIDTH);
             state.clear_stroke_width_input();
             let page = super::page_size(state);
             state.annotations_mut().set_stroke_width(width, page);
         }
         Event::Scroll(delta) => {
             let current = input_width(state, style.stroke_width);
-            let width = spinner::scroll(current, *delta, 1.0, 20.0);
+            let width = spinner::scroll(current, *delta, MIN_WIDTH, MAX_WIDTH);
             if (width - current).abs() >= f32::EPSILON {
                 state.clear_stroke_width_input();
                 let page = super::page_size(state);
@@ -145,7 +149,7 @@ fn input_width(state: &FastFill, width: f32) -> f32 {
 }
 
 fn parse_width(value: &str) -> Option<f32> {
-    spinner::parse(value, 1.0, 20.0)
+    spinner::parse(value, MIN_WIDTH, MAX_WIDTH)
 }
 
 #[cfg(test)]

@@ -58,10 +58,11 @@ restores the previous text.
 
 Choose a tool in the Tools panel: Select, Rectangle, Oval, Line, Arrow, Check,
 Cross, Text, Pen, or Highlight. Draw with a drag; click with Text to place its
-caret and type. Set color and line width in the panel. Closed shapes can be
-filled. Text has font, size, bold, italic, and underline controls. Changing a
-property with an annotation selected edits that annotation; without a selection
-it sets the next annotation's default. Switching tools clears selection.
+caret and type. Set color and line width (0.25–40 px) in the panel. Closed shapes
+can be filled. Text has font, size, bold, italic, and underline controls.
+Changing a property with an annotation selected edits that annotation; without
+a selection it sets the next annotation's default. Switching tools clears
+selection.
 
 While editing text or with text annotations selected, **Ctrl+B**, **Ctrl+I** and
 **Ctrl+U** toggle bold, italic and underline (use Cmd on macOS).

@@ -27,18 +27,19 @@ fn width_input_is_deferred_and_uses_the_shared_spinner_range() {
     send(&mut state, Event::Apply);
     assert_eq!(width(&state), 7.5);
     assert!(state.stroke_width_input.is_none());
-    for input in ["0", "21", "NaN", "oops"] {
+    for input in ["0.24", "41", "NaN", "oops"] {
         assert_eq!(parse_width(input), None);
     }
     assert_eq!(parse_width("1,5"), Some(1.5));
-    assert_eq!(parse_width("20"), Some(20.0));
+    assert_eq!(parse_width("0.25"), Some(MIN_WIDTH));
+    assert_eq!(parse_width("40"), Some(MAX_WIDTH));
 }
 
 #[test]
 fn invalid_width_can_be_cancelled_without_changing_the_style() {
     let mut state = state();
     let original = width(&state);
-    send(&mut state, Event::Input("21".into()));
+    send(&mut state, Event::Input("41".into()));
     send(&mut state, Event::Apply);
     assert!(state.status_is_error);
     assert_eq!(width(&state), original);
@@ -51,19 +52,42 @@ fn invalid_width_can_be_cancelled_without_changing_the_style() {
 #[test]
 fn width_steps_and_wheel_use_draft_then_clamp() {
     let mut state = state();
-    send(&mut state, Event::Input("19".into()));
+    send(&mut state, Event::Input("39.5".into()));
     send(&mut state, Event::Step(1));
-    assert_eq!(width(&state), 20.0);
+    assert_eq!(width(&state), MAX_WIDTH);
     send(
         &mut state,
         Event::Scroll(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 }),
     );
-    assert_eq!(width(&state), 20.0);
+    assert_eq!(width(&state), MAX_WIDTH);
     send(
         &mut state,
         Event::Scroll(mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 }),
     );
-    assert_eq!(width(&state), 19.0);
+    assert_eq!(width(&state), MAX_WIDTH - 1.0);
+}
+
+#[test]
+fn step_increases_a_crop_scaled_stroke() {
+    use fastfill::annotations::Pointer;
+    use fastfill::geometry::{Point, Size};
+
+    let mut state = state();
+    let page = crate::app::page_size(&state);
+    let annotations = state.annotations_mut();
+    assert!(annotations.set_stroke_width(12.0, page));
+    annotations.begin(Pointer::Mouse, Point::new(40.0, 40.0), page);
+    assert!(annotations.finish(Pointer::Mouse, Point::new(80.0, 80.0), false));
+    let crop = annotations
+        .prepare_mapped_page_change(page, 0, 2.0, |point| {
+            Some((point, Size::new(2.0, 2.0)))
+        })
+        .unwrap();
+    assert!(annotations.commit_page_change(crop, 1).is_some());
+    annotations.select_all();
+    assert_eq!(width(&state), 24.0);
+    send(&mut state, Event::Step(1));
+    assert_eq!(width(&state), 25.0);
 }
 
 #[test]

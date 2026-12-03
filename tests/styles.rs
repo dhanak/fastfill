@@ -146,8 +146,13 @@ fn selected_style_changes_are_undoable_and_validate_thickness() {
     assert!(annotations.undo());
     assert_eq!(annotations.shapes().next().unwrap().clone(), original);
 
-    assert!(!annotations.set_stroke_width(0.0, PAGE));
-    assert!(!annotations.set_stroke_width(21.0, PAGE));
+    for width in [0.25, 40.0] {
+        assert!(annotations.set_stroke_width(width, PAGE));
+        assert_eq!(annotations.shapes().next().unwrap().stroke_width, width);
+        assert!(annotations.undo());
+    }
+    assert!(!annotations.set_stroke_width(0.24, PAGE));
+    assert!(!annotations.set_stroke_width(40.01, PAGE));
     assert!(!annotations.set_stroke_width(f32::NAN, PAGE));
     for page in [
         Size::new(0.0, 100.0),

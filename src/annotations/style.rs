@@ -1,6 +1,6 @@
 use super::{
-    AnnotationColor, AnnotationStyle, Annotations, OwnedAnnotation,
-    ShapeAnnotation, Tool,
+    AnnotationColor, AnnotationStyle, Annotations, MAXIMUM_STORED_STROKE_WIDTH,
+    MINIMUM_STORED_STROKE_WIDTH, OwnedAnnotation, ShapeAnnotation, Tool,
 };
 use crate::geometry::Size;
 
@@ -60,8 +60,8 @@ impl Annotations {
     }
 
     pub fn set_stroke_width(&mut self, stroke_width: f32, page: Size) -> bool {
-        if !stroke_width.is_finite()
-            || !(1.0..=20.0).contains(&stroke_width)
+        if !(MINIMUM_STORED_STROKE_WIDTH..=MAXIMUM_STORED_STROKE_WIDTH)
+            .contains(&stroke_width)
             || !page.width.is_finite()
             || !page.height.is_finite()
             || page.width <= 0.0
