@@ -87,7 +87,8 @@ fn overflow_reserves_a_visible_touch_gutter_without_changing_row_height() {
         let offset = (30 * 136 + x) * 4;
         &pixels[offset..offset + 4]
     };
-    assert_ne!(pixel(128), pixel(122));
+    assert_ne!(pixel(135), pixel(131));
+    assert_eq!(pixel(131), pixel(122));
 
     let point = Point::new(BOUNDS.x + BOUNDS.width - 12.0, BOUNDS.y + 30.0);
     let mut input = RailState::default();
