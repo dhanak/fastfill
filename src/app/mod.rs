@@ -280,6 +280,23 @@ pub(crate) fn run(startup_path: Option<std::path::PathBuf>) -> iced::Result {
     iced::application(move || boot(startup_path.clone()), update, view)
         .window(window)
         .title(|state: &FastFill| {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let name = std::path::Path::new(&state.project.name)
+                    .file_stem()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .unwrap_or(&state.project.name);
+                let title = format!("FastFill – {name}");
+                let show_link = project_view::enabled(state)
+                    && !state.page_editor.is_open()
+                    && !state.phone.is_open()
+                    && state.open_menu.is_none()
+                    && !state.show_shortcuts
+                    && !state.palette.open;
+                sync_browser_chrome(&title, show_link);
+                title
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             format!(
                 "FastFill — {}{}",
                 state.project.name,
@@ -341,6 +358,20 @@ pub(crate) fn run(startup_path: Option<std::path::PathBuf>) -> iced::Result {
             iced::Subscription::batch(subscriptions)
         })
         .run()
+}
+
+// Winit's web window title sets the canvas alt text only. Keep the title and
+// link in the DOM in sync with the editor.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
+export function sync_browser_chrome(title, showLink) {
+    if (document.title !== title) document.title = title;
+    const link = document.getElementById('fastfill-source');
+    if (link && link.hidden === showLink) link.hidden = !showLink;
+}
+")]
+extern "C" {
+    fn sync_browser_chrome(title: &str, show_link: bool);
 }
 
 #[cfg(target_os = "windows")]

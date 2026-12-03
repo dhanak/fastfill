@@ -37,5 +37,6 @@ resolution is automatic. Hold the document steady for automatic capture, or use
 manual Capture at any time. Review the photo, then choose Use photo. Automatic
 capture suggests its detected frame in the page editor. Open and save projects
 with the app's file controls. Use **Rename project** in the project-name menu to
-set the filename for future project and PDF downloads. Back up important
-`.docscan` files outside the browser.
+set the filename for future project and PDF downloads. The browser tab shows the
+project name without its file extension. Back up important `.docscan` files
+outside the browser.
