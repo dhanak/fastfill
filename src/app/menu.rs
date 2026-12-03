@@ -115,7 +115,7 @@ fn items(
                 items.push((
                     "Rename project",
                     Glyph::RenameProject,
-                    Message::RenameProject,
+                    Message::RenameProject(size),
                 ));
             }
             items

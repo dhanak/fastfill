@@ -32,7 +32,7 @@ fn project_names_are_safe_download_filenames() {
 #[test]
 fn renaming_updates_project_identity_and_future_save_name() {
     let mut state = FastFill::default();
-    let _ = update(&mut state, Message::RenameProject);
+    let _ = update(&mut state, Message::RenameProject(iced::Size::ZERO));
     assert_eq!(state.project.name_draft.as_deref(), Some("Untitled"));
     let _ = update(&mut state, Message::ProjectNameChanged("bad/name".into()));
     let _ = update(&mut state, Message::ConfirmProjectName);

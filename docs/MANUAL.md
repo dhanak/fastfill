@@ -146,12 +146,12 @@ suggestion. The browser needs HTTPS or localhost for camera access.
 **Save** writes an editable `.docscan` project on desktop. Use **Save as** in
 the project-name menu to choose a different file. In the browser, choose
 **Rename project** from that menu to set the name used for future `.docscan` and
-PDF downloads; **Save** downloads a project copy. **Export PDF** creates a
-document for sharing, but it is not a substitute for the editable project. Save
-before closing or starting another project. Desktop builds keep an unsaved
-recovery snapshot and offer to restore it after an interrupted session; still
-save explicitly. The browser build does not provide that native recovery
-feature.
+PDF downloads. On a phone, **Rename project** opens the keyboard for the name
+field. **Save** downloads a project copy. **Export PDF** creates a document for
+sharing, but it is not a substitute for the editable project. Save before
+closing or starting another project. Desktop builds keep an unsaved recovery
+snapshot and offer to restore it after an interrupted session; still save
+explicitly. The browser build does not provide that native recovery feature.
 
 **Export PDF** preserves supported imported PDF page content, including original
 text, vectors and compressed scans. Rectangular crops and 90° rotations keep the

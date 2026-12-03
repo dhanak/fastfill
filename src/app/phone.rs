@@ -172,7 +172,7 @@ pub(super) fn update(
         | Message::OpenProject
         | Message::SaveProject
         | Message::SaveProjectAs
-        | Message::RenameProject
+        | Message::RenameProject(_)
         | Message::ToggleMenu(_)
         | Message::ShowShortcuts
         | Message::Palette(super::palette::Event::Toggle)

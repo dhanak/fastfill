@@ -173,7 +173,7 @@ pub(crate) enum Message {
     OpenProject,
     SaveProject,
     SaveProjectAs,
-    RenameProject,
+    RenameProject(iced::Size),
     ProjectNameChanged(String),
     ConfirmProjectName,
     CancelProjectName,

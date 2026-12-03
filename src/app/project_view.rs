@@ -19,6 +19,10 @@ pub(super) fn enabled(state: &FastFill) -> bool {
 
 pub(super) fn rename(state: &FastFill) -> Option<Element<'_, Message>> {
     let draft = state.project.name_draft.as_deref()?;
+    #[cfg(target_arch = "wasm32")]
+    if state.project.browser_name.is_some() {
+        return Some(rename_modal(iced::widget::Space::new().into()));
+    }
     let error = super::project::validated_name(draft).err();
     let card = container(
         column![
@@ -51,9 +55,13 @@ pub(super) fn rename(state: &FastFill) -> Option<Element<'_, Message>> {
     .width(Fill)
     .max_width(440)
     .style(appearance::confirmation_card);
-    Some(opaque(
+    Some(rename_modal(card.into()))
+}
+
+fn rename_modal(content: Element<'_, Message>) -> Element<'_, Message> {
+    opaque(
         mouse_area(
-            container(card)
+            container(content)
                 .padding(16)
                 .center_x(Fill)
                 .center_y(Fill)
@@ -61,7 +69,7 @@ pub(super) fn rename(state: &FastFill) -> Option<Element<'_, Message>> {
         )
         .on_press(Message::CancelProjectName)
         .on_scroll(|_| Message::ModalBackdrop),
-    ))
+    )
 }
 
 pub(super) fn menu(

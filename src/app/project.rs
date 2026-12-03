@@ -69,6 +69,8 @@ pub(super) struct ProjectSession {
     pub(super) directory: Option<PathBuf>,
     pub(super) operation: Operation,
     pub(super) name_draft: Option<String>,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) browser_name: Option<u64>,
     saved: Option<SavedIdentity>,
     next_request: u64,
 }
@@ -90,6 +92,8 @@ impl Default for ProjectSession {
             directory: None,
             operation: Operation::Idle,
             name_draft: None,
+            #[cfg(target_arch = "wasm32")]
+            browser_name: None,
             saved: None,
             next_request: 0,
         }
@@ -185,7 +189,7 @@ pub(super) fn rename_update(
     state: &mut FastFill,
     message: &Message,
 ) -> Option<Task<Message>> {
-    if matches!(message, Message::RenameProject) {
+    if let Message::RenameProject(viewport) = message {
         if !super::project_view::enabled(state)
             || state.page_editor.is_open()
             || state.show_shortcuts
@@ -207,6 +211,12 @@ pub(super) fn rename_update(
                 .map_or(state.project.name.as_str(), |(stem, _)| stem)
                 .to_owned(),
         );
+        #[cfg(target_arch = "wasm32")]
+        if super::phone::active(*viewport) {
+            return Some(super::web_text::open_project_name(state));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = viewport;
         return Some(iced::widget::operation::focus(NAME_INPUT_ID));
     }
     state.project.name_draft.as_ref()?;
@@ -217,38 +227,20 @@ pub(super) fn rename_update(
             }
         }
         Message::ConfirmProjectName => {
-            if let Some((title, name)) = state
-                .project
-                .name_draft
-                .as_deref()
-                .and_then(|draft| validated_name(draft).ok())
-            {
-                let mut header = state.project.header.clone();
-                header.title.clone_from(&title);
-                if let Err(error) = state.pages.check_header(&header) {
-                    state.status = error.into();
-                    state.status_is_error = true;
-                    return Some(Task::none());
-                }
-                state.project.header.title = title;
-                state.project.name = name;
-                state.project.name_draft = None;
-                state.status =
-                    "Project renamed. Save to download a copy.".into();
-                state.status_is_error = false;
-            }
+            let name = validated_name(state.project.name_draft.as_deref()?);
+            let _ = confirm_name(state, name);
         }
         Message::CancelProjectName
         | Message::CancelInteraction
         | Message::ModalBackdrop => {
-            state.project.name_draft = None;
+            close_name(state);
         }
         Message::ModifiersChanged(modifiers) => state.modifiers = *modifiers,
         Message::FocusLost => {
             state.modifiers = super::DragModifiers::default();
         }
         Message::CloseRequested(_) => {
-            state.project.name_draft = None;
+            close_name(state);
             return None;
         }
         Message::SmartSnap(super::snap::Event::Ready(..))
@@ -260,6 +252,34 @@ pub(super) fn rename_update(
         _ => {}
     }
     Some(Task::none())
+}
+
+pub(super) fn confirm_name(
+    state: &mut FastFill,
+    name: Result<(String, String), &'static str>,
+) -> Result<(), &'static str> {
+    let (title, name) = name?;
+    let mut header = state.project.header.clone();
+    header.title.clone_from(&title);
+    if let Err(error) = state.pages.check_header(&header) {
+        state.status = error.into();
+        state.status_is_error = true;
+        return Err(error);
+    }
+    state.project.header.title = title;
+    state.project.name = name;
+    close_name(state);
+    state.status = "Project renamed. Save to download a copy.".into();
+    state.status_is_error = false;
+    Ok(())
+}
+
+pub(super) fn close_name(state: &mut FastFill) {
+    state.project.name_draft = None;
+    #[cfg(target_arch = "wasm32")]
+    if state.project.browser_name.take().is_some() {
+        super::web_text::close();
+    }
 }
 
 impl FastFill {
