@@ -42,6 +42,7 @@ recalls your last drawing tool. Tap **Tools** for the complete picker or
 **Style** to change properties and act on selected annotations. Swipe vertically
 to scroll a sheet. Use **Close** or tap outside to return to the canvas. Pinch
 and pan on the document. The header menu has undo, redo, fit and PDF export.
+Lift your drawing finger before opening the project menu.
 With a keyboard, Escape closes **Style** and discards a pending size or width.
 Undo and Redo discard a pending number and keep **Style** open.
 Annotation shortcuts pause while a sheet is open.

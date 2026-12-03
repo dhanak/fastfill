@@ -391,7 +391,7 @@ fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
     }
     let message = match message {
         Message::ToggleMenu(kind) => {
-            state.open_menu = (state.open_menu != Some(kind)).then_some(kind);
+            super::menu::toggle(state, kind);
             return Task::none();
         }
         Message::CloseMenu => {

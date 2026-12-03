@@ -34,6 +34,62 @@ fn layout(
 }
 
 #[test]
+fn project_menu_waits_for_the_drawing_finger_to_release() {
+    let mut state = FastFill::default();
+    let _ = update(&mut state, Message::SetTool(Tool::Rectangle));
+    let pointer = Pointer::Touch(2);
+    let start = PagePoint::new(100.0, 100.0);
+    let _ = update(&mut state, Message::DrawPressed(pointer, start, 1.0));
+    assert_eq!(state.annotations().active_pointer(), Some(pointer));
+
+    let renderer = renderer();
+    let window = Size::new(390.0, 844.0);
+    let tap_project = |state: &FastFill| {
+        let mut phone = view(state, window);
+        let (mut tree, node) = layout(&mut phone, &renderer, window);
+        click_element(
+            &mut phone,
+            &mut tree,
+            &node,
+            &renderer,
+            Point::new(70.0, 28.0),
+            true,
+        )
+    };
+    assert!(tap_project(&state).is_empty());
+    let _ = update(&mut state, Message::ToggleMenu(menu::Kind::Project));
+    assert!(state.open_menu.is_none());
+
+    let mut messages = Vec::new();
+    {
+        let mut phone = view(&state, window);
+        let (mut tree, node) = layout(&mut phone, &renderer, window);
+        phone.as_widget_mut().update(
+            &mut tree,
+            &Input::Touch(touch::Event::FingerLifted {
+                id: touch::Finger(2),
+                position: Point::new(140.0, 250.0),
+            }),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut iced::advanced::Shell::new(&mut messages),
+            &node.bounds(),
+        );
+    }
+    for message in messages {
+        let _ = update(&mut state, message);
+    }
+    assert!(state.annotations().active_pointer().is_none());
+    assert_eq!(state.annotations().shapes().count(), 1);
+    for message in tap_project(&state) {
+        let _ = update(&mut state, message);
+    }
+    assert_eq!(state.open_menu, Some(menu::Kind::Project));
+}
+
+#[test]
 fn phone_canvas_and_controls_fit_portrait_and_landscape() {
     let state = FastFill::default();
     let renderer = renderer();

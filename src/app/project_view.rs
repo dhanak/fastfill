@@ -71,7 +71,8 @@ pub(super) fn menu(
 ) -> Element<'static, Message> {
     const PADDING_X: f32 = 10.0;
     const GAP: f32 = 4.0;
-    let available = enabled(state);
+    let available =
+        enabled(state) && state.annotations().active_pointer().is_none();
     let label_width =
         (width - 2.0 * PADDING_X - GAP - appearance::TOOL_ICON_SIZE).max(0.0);
     let name = format!(

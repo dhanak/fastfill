@@ -14,6 +14,16 @@ pub(crate) enum Kind {
     More,
 }
 
+pub(super) fn toggle(state: &mut FastFill, kind: Kind) {
+    if state.open_menu == Some(kind) {
+        state.open_menu = None;
+    } else if kind != Kind::Project
+        || state.annotations().active_pointer().is_none()
+    {
+        state.open_menu = Some(kind);
+    }
+}
+
 pub(super) fn overlay(state: &FastFill) -> Option<Element<'_, Message>> {
     let kind = state.open_menu?;
     if !super::project_view::enabled(state) {
