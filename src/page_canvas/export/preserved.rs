@@ -116,11 +116,10 @@ pub(super) async fn extract(
             placements.into_iter().zip(copied.root_refs)
         {
             let object = object.map_err(|_| "Could not copy a PDF page.")?;
-            outputs[slot].size = size;
-            if fits {
-                outputs[slot].background =
-                    Some(Background { object, transform });
-            }
+            outputs[slot] = OutputPage {
+                size,
+                background: fits.then_some(Background { object, transform }),
+            };
         }
         if fits {
             *ids = next_id;
