@@ -12,7 +12,9 @@ test("touch release focuses text and close returns the latest draft", () => {
     setAttribute() {}
     setSelectionRange(start, end) { this.selection = [start, end]; }
     focus() { document.activeElement = this; }
-    contains(child) { return this.children.includes(child); }
+    contains(child) {
+      return this === child || this.children.some(item => item.contains(child));
+    }
     remove() { fields.splice(fields.indexOf(this), 1); }
   }
   const canvas = new Element();
@@ -48,14 +50,27 @@ test("touch release focuses text and close returns the latest draft", () => {
   field.dispatchEvent(new Event("input"));
   restoreText("an older value", "also older");
   assert.equal(field.value, "a😀\nb\né");
-  showTextEditor(false);
+  showTextEditor(false, false);
   assert.equal(panel.hidden, true);
-  showTextEditor(true);
+  canvas.focus();
+  showTextEditor(true, false);
   assert.equal(panel.hidden, false);
-  actions.children[0].dispatchEvent(new Event("click"));
-  assert.equal(closeTextEditor(), "a😀\nb\né");
   assert.equal(document.activeElement, canvas);
-  assert.deepEqual(events, [[0, "a😀\nb\né"], [1, ""], [3, ""]]);
+  showTextEditor(false, false);
+  showTextEditor(true, true);
+  assert.equal(panel.hidden, false);
+  assert.equal(document.activeElement, field);
+  field.value += "!";
+  field.dispatchEvent(new Event("input"));
+  actions.children[0].focus();
+  showTextEditor(true, true);
+  assert.equal(document.activeElement, actions.children[0]);
+  actions.children[0].dispatchEvent(new Event("click"));
+  assert.equal(closeTextEditor(), "a😀\nb\né!");
+  assert.equal(document.activeElement, canvas);
+  assert.deepEqual(events, [
+    [0, "a😀\nb\né"], [0, "a😀\nb\né!"], [1, ""], [3, ""],
+  ]);
   assert.deepEqual(fields, []);
   release(17);
   assert.equal(document.activeElement, canvas);

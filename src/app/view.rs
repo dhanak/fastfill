@@ -383,10 +383,7 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
             let left = position.x - TEXT_EDITOR_HORIZONTAL_PADDING;
             let top = position.y - TEXT_EDITOR_VERTICAL_PADDING;
             let editor = text_editor(&state.text_content)
-                .id(TEXT_EDITOR_ID)
                 .placeholder("Text")
-                .on_action(Message::TextAction)
-                .key_binding(text_key_binding)
                 .padding([
                     TEXT_EDITOR_VERTICAL_PADDING,
                     TEXT_EDITOR_HORIZONTAL_PADDING,
@@ -400,6 +397,14 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
                 .style(move |theme, status| {
                     inline_text_style(theme, status, format.color)
                 });
+            let editor = if state.canvas_text_editable() {
+                editor
+                    .id(TEXT_EDITOR_ID)
+                    .on_action(Message::TextAction)
+                    .key_binding(text_key_binding)
+            } else {
+                editor
+            };
             layers = layers.push(
                 container(editor).width(Fill).height(Fill).padding(Padding {
                     top,

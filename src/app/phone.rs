@@ -1,6 +1,6 @@
 //! Phone workspace and sheets. Existing controllers own document commands.
 
-use super::{FastFill, Message, TEXT_EDITOR_ID, controller, menu};
+use super::{FastFill, Message, controller, menu};
 use crate::appearance::{self, HEADER_HEIGHT, action_button};
 use crate::icons::{self, Glyph};
 use fastfill::annotations::Tool;
@@ -140,11 +140,7 @@ pub(super) fn update(
                 state.clear_stroke_width_input();
             }
             close(state);
-            Some(if state.annotations().has_text_edit() {
-                iced::widget::operation::focus(TEXT_EDITOR_ID)
-            } else {
-                Task::none()
-            })
+            Some(super::text_controls::resume_text(state))
         }
         Message::Phone(Event::Choose(command)) => {
             Some(if state.phone.is_open() && available(state) {

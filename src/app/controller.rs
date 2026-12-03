@@ -103,6 +103,10 @@ pub(super) fn text_format_shortcut(
 }
 
 impl FastFill {
+    pub(super) fn canvas_text_editable(&self) -> bool {
+        self.browser_text.is_none()
+    }
+
     pub(super) fn cancel_interaction(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if self.browser_text.take().is_some() {
@@ -162,6 +166,9 @@ impl FastFill {
     }
 
     pub(super) fn edit_text(&mut self, action: text_editor::Action) {
+        if !self.canvas_text_editable() {
+            return;
+        }
         self.finish_font_size_input();
         let before = self.text_content.text();
         let cursor = self.text_content.cursor();
@@ -188,7 +195,7 @@ impl FastFill {
         false
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(super) fn replace_browser_text(&mut self, content: &str) -> bool {
         if self.text_content.text() == content {
             return true;
@@ -301,6 +308,8 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
                 && state.open_menu.is_none()
                 && !state.palette.open
                 && !state.show_shortcuts,
+            state.font_size_input.is_none()
+                && state.stroke_width_input.is_none(),
         );
     }
     let rejected = state.pages.take_storage_rejection();
@@ -506,7 +515,9 @@ fn update_editor(state: &mut FastFill, message: Message) -> Task<Message> {
             }
         }
         Message::TextAction(action) => state.edit_text(action),
-        Message::AcceptText => state.accept_text(),
+        Message::AcceptText if state.canvas_text_editable() => {
+            state.accept_text();
+        }
         Message::DrawPressed(pointer, point, scale) => {
             return draw_pressed(state, pointer, point, scale);
         }

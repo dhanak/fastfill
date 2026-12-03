@@ -179,6 +179,35 @@ fn sheets_block_background_delete_and_keep_the_style_delete_action() {
 }
 
 #[test]
+fn style_round_trip_keeps_browser_text_in_control_of_the_draft() {
+    let mut state = FastFill::default();
+    let _ = update(&mut state, Message::SetTool(Tool::Text));
+    let _ = update(
+        &mut state,
+        Message::DrawPressed(Pointer::Mouse, PagePoint::new(90.0, 70.0), 1.0),
+    );
+    state.browser_text = Some(1);
+    assert!(state.replace_browser_text("Before Style"));
+    let _ = update(&mut state, show(Sheet::Style));
+    let _ = update(&mut state, Message::Phone(Event::Close));
+    assert!(!state.phone.is_open());
+
+    crate::app::tests::paste_text(&mut state, "Canvas draft");
+    let _ = update(&mut state, Message::AcceptText);
+    assert_eq!(
+        state.annotations().text_preview().unwrap().text,
+        "Before Style"
+    );
+    assert!(state.replace_browser_text("Before Style and after"));
+    state.browser_text = None;
+    state.accept_text();
+    assert_eq!(
+        state.annotations().texts().next().unwrap().text,
+        "Before Style and after"
+    );
+}
+
+#[test]
 fn style_escape_discards_numeric_drafts_and_close_applies_them() {
     use crate::app::{stroke_controls, text_controls};
 

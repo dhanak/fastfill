@@ -108,7 +108,6 @@ struct FastFill {
     camera: camera::CameraScreen,
     #[cfg(target_arch = "wasm32")]
     browser_camera: Option<u64>,
-    #[cfg(target_arch = "wasm32")]
     browser_text: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     recovery: recovery::Recovery,

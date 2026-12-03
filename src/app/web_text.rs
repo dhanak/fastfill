@@ -18,7 +18,7 @@ extern "C" {
     #[wasm_bindgen(js_name = closeTextEditor)]
     pub(super) fn close() -> String;
     #[wasm_bindgen(js_name = showTextEditor)]
-    pub(super) fn set_visible(visible: bool);
+    pub(super) fn set_visible(visible: bool, restore_focus: bool);
     #[wasm_bindgen(js_name = restoreText)]
     fn restore_text(rejected: &str, previous: &str);
 }

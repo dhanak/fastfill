@@ -48,8 +48,8 @@ Annotation shortcuts pause while a sheet is open.
 
 With **Text** active, tap the page to open the phone keyboard and a text field.
 Use the keyboard's return key for line breaks, **Done** to keep the edit, or
-**Cancel** to discard it. If the keyboard closes, tap the text field to reopen
-it.
+**Cancel** to discard it. Closing **Style** returns focus to the text field.
+If the keyboard stays closed, tap the field to reopen it.
 
 ## Draw and edit annotations
 

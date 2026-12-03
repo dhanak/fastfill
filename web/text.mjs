@@ -54,8 +54,13 @@ export function restoreText(rejected, previous) {
   if (editor?.input.value === rejected) editor.input.value = previous;
 }
 
-export function showTextEditor(visible) {
-  if (editor) editor.panel.hidden = !visible;
+export function showTextEditor(visible, restoreFocus) {
+  if (!editor) return;
+  const wasHidden = editor.panel.hidden;
+  editor.panel.hidden = !visible;
+  if (visible && wasHidden && restoreFocus) {
+    editor.input.focus({ preventScroll: true });
+  }
 }
 
 export function closeTextEditor() {

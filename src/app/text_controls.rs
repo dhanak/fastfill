@@ -68,8 +68,8 @@ pub(super) fn update(
     Some(resume_text(state))
 }
 
-fn resume_text(state: &FastFill) -> Task<Message> {
-    if state.annotations().has_text_edit() {
+pub(super) fn resume_text(state: &FastFill) -> Task<Message> {
+    if state.annotations().has_text_edit() && state.canvas_text_editable() {
         iced::widget::operation::focus(TEXT_EDITOR_ID)
     } else {
         Task::none()
