@@ -268,7 +268,7 @@ fn raster_plan(
             (!preserved).then_some((size.width, size.height))
         });
     let (sizes, flattened_dpi) =
-        fit_raster_sizes(flattened, MAX_FLATTENED_PIXELS).ok_or(
+        fit_raster_sizes(&flattened, MAX_FLATTENED_PIXELS).ok_or(
             "Flattened PDF pages exceed raster limits even at 72 DPI.",
         )?;
     let mut sizes = sizes.into_iter();
@@ -281,7 +281,7 @@ fn raster_plan(
             };
             let (dimensions, dpi) = if preserved {
                 let (overlays, dpi) = fit_raster_sizes(
-                    std::iter::once((size.width, size.height)),
+                    &std::iter::once((size.width, size.height)),
                     MAX_IMAGE_PIXELS,
                 )
                 .ok_or("Annotation overlay exceeds raster limits at 72 DPI.")?;

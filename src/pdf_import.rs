@@ -409,7 +409,7 @@ fn fit_rasters(
     pixel_budget: u64,
 ) -> Result<RasterPlan, PdfImportError> {
     let points = pages.iter().map(|&(width, height, _)| (width, height));
-    let (sizes, dpi) = fit_raster_sizes(points, pixel_budget).ok_or_else(|| {
+    let (sizes, dpi) = fit_raster_sizes(&points, pixel_budget).ok_or_else(|| {
         error("PDF exceeds the remaining project image budget even at 72 DPI.")
     })?;
     let sizes = sizes
@@ -423,7 +423,7 @@ fn fit_rasters(
 /// Find the highest common DPI from 72 to 300 that fits the raster limits.
 /// Returns pixel dimensions in input order and the chosen DPI.
 pub fn fit_raster_sizes(
-    pages: impl Iterator<Item = (f32, f32)> + Clone,
+    pages: &(impl Iterator<Item = (f32, f32)> + Clone),
     pixel_budget: u64,
 ) -> Option<(Vec<(u32, u32)>, u16)> {
     // Bounded search avoids rounding above the budget at the chosen DPI.
