@@ -1,9 +1,12 @@
 //! Bounded previews and single-page rendering for PDF-backed projects.
 
 use super::{
-    Affine, MAX_IMAGE_PIXELS, Pdf, PdfData, PdfImportError, PdfStage,
-    RenderCache, error, fit_rasters, interpret_page, open_pdf, page_geometry,
-    raster_pixels, report,
+    Affine, DEFAULT_PDF_DPI, MAX_IMAGE_PIXELS, MINIMUM_PDF_DPI, Pdf, PdfData,
+    PdfImportError, PdfStage, RenderCache, error, fit_rasters, interpret_page,
+    open_pdf, page_geometry, raster_pixels, raster_size_at, report,
+};
+use crate::correction::{
+    CorrectionError, PageCorrection, correct_image, corrected_dimensions,
 };
 
 const PREVIEW_EDGE: u32 = 2_048;
@@ -96,22 +99,49 @@ pub fn raster_pdf_page(
     })
 }
 
-/// Render a source page at up to 300 DPI for the flattened export path.
+/// Render and correct a source page at up to 300 DPI for flattened export.
 ///
 /// # Errors
-/// Returns the same errors as [`raster_pdf_page`].
+/// Rejects invalid page geometry, corrections, or raster sizes.
+/// Also returns errors from [`raster_pdf_page`].
 pub fn raster_pdf_page_for_export(
     pdf: &Pdf,
     index: usize,
+    correction: PageCorrection,
 ) -> Result<image::RgbaImage, PdfImportError> {
     let page = pdf
         .pages()
         .get(index)
         .ok_or_else(|| error("PDF page is missing."))?;
-    let geometry = page_geometry(page)?;
-    let (sizes, _) = fit_rasters(&[geometry], MAX_IMAGE_PIXELS)?;
-    let (width, height, _) = sizes[0];
-    raster_pdf_page(pdf, index, (width, height))
+    let (width, height, _) = page_geometry(page)?;
+    let dimensions = export_source_dimensions(width, height, correction)?;
+    let pixels = raster_pdf_page(pdf, index, dimensions)?;
+    if correction == PageCorrection::default() {
+        Ok(pixels)
+    } else {
+        correct_image(&pixels, correction)
+            .map_err(|reason| PdfImportError(reason.to_string()))
+    }
+}
+
+fn export_source_dimensions(
+    width: f32,
+    height: f32,
+    correction: PageCorrection,
+) -> Result<(u32, u32), PdfImportError> {
+    for dpi in (MINIMUM_PDF_DPI..=DEFAULT_PDF_DPI).rev() {
+        let Ok((width, height)) = raster_size_at(width, height, dpi) else {
+            continue;
+        };
+        match corrected_dimensions(width, height, correction) {
+            Ok(_) => return Ok((width, height)),
+            Err(CorrectionError::OutputTooLarge) => {}
+            Err(reason) => return Err(PdfImportError(reason.to_string())),
+        }
+    }
+    Err(error(
+        "Corrected PDF page exceeds the 50 MP limit at 72 DPI.",
+    ))
 }
 
 /// Bound a rail thumbnail's longest edge without enlarging it.
@@ -153,4 +183,28 @@ fn catch_renderer<T>(
     }
     #[cfg(target_arch = "wasm32")]
     render()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_resolution_accounts_for_perspective_crop_expansion() {
+        let no_correction = PageCorrection::default();
+        let mut correction = no_correction;
+        correction.crop.bottom_left.y = 0.9;
+        let (width, height) =
+            export_source_dimensions(2_400.0, 2_400.0, no_correction).unwrap();
+        assert_eq!((width, height), (7_067, 7_067));
+        assert_eq!(
+            corrected_dimensions(width, height, correction),
+            Err(CorrectionError::OutputTooLarge)
+        );
+
+        let (width, height) =
+            export_source_dimensions(2_400.0, 2_400.0, correction).unwrap();
+        assert_eq!((width, height), (7_034, 7_034));
+        assert!(corrected_dimensions(width, height, correction).is_ok());
+    }
 }

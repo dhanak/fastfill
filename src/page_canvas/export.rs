@@ -2,7 +2,7 @@
 
 use super::render::draw_annotation;
 use fastfill::annotations::{Annotations, OwnedAnnotation};
-use fastfill::correction::{PageCorrection, correct_image};
+use fastfill::correction::PageCorrection;
 use fastfill::geometry::{Rect, Size as PageSize, fit_contain};
 use fastfill::image_input::MAX_IMAGE_PIXELS;
 use fastfill::pdf_import::{
@@ -473,12 +473,12 @@ fn draw_raster(
 
 fn render_pdf_source(source: &PdfSource) -> Result<Handle, String> {
     let pdf = open_pdf(source.bytes.clone()).map_err(|e| e.to_string())?;
-    let mut pixels = raster_pdf_page_for_export(&pdf, source.page.page_index)
-        .map_err(|error| error.to_string())?;
-    if source.correction != PageCorrection::default() {
-        pixels = correct_image(&pixels, source.correction)
-            .map_err(|error| error.to_string())?;
-    }
+    let pixels = raster_pdf_page_for_export(
+        &pdf,
+        source.page.page_index,
+        source.correction,
+    )
+    .map_err(|error| error.to_string())?;
     Ok(Handle::from_rgba(
         pixels.width(),
         pixels.height(),

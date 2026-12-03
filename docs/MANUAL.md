@@ -151,10 +151,10 @@ overlay sized to the exported page. Overlays render at up to 300 DPI within the
 per-image raster limit. Perspective corrections, color adjustments and some PDFs
 with existing interactive or document-level features use flattened export.
 
-Flattened pages render at up to 300 DPI, reduced as needed to fit the export
-raster budget. They use high-quality JPEG (quality 95) or lossless compression
-when smaller. Choose **Export lossless PDF** from the main menu or Commands to
-flatten the entire document with lossless compression.
+Flattened pages render at up to 300 DPI, reduced as needed to fit per-image and
+batch raster limits. They use high-quality JPEG (quality 95) or lossless
+compression when smaller. Choose **Export lossless PDF** from the main menu or
+Commands to flatten the entire document with lossless compression.
 
 The editable project stores the complete original PDF for as long as any of its
 pages are used. A project can therefore contain source pages you removed from

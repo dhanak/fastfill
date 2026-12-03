@@ -1,5 +1,6 @@
 use super::*;
 use fastfill::annotations::{AnnotationColor, Pointer, TextFormat, Tool};
+use fastfill::correction::correct_image;
 use fastfill::geometry::Point;
 
 fn blank(size: PageSize) -> ExportPage {
@@ -209,7 +210,9 @@ fn rectangular_crop_preserves_pdf_content_at_each_quarter_turn() {
 
     let data = Arc::new(rotated_pdf_fixture(2.0));
     let original = open_pdf(data.clone()).unwrap();
-    let pixels = raster_pdf_page_for_export(&original, 0).unwrap();
+    let pixels =
+        raster_pdf_page_for_export(&original, 0, PageCorrection::default())
+            .unwrap();
     let reference = PdfPageSource {
         document: uuid::Uuid::new_v4(),
         page_index: 0,
@@ -271,7 +274,9 @@ fn rectangular_crop_preserves_pdf_content_at_each_quarter_turn() {
         );
 
         let expected = correct_image(&pixels, correction).unwrap();
-        let actual = raster_pdf_page_for_export(&output, 0).unwrap();
+        let actual =
+            raster_pdf_page_for_export(&output, 0, PageCorrection::default())
+                .unwrap();
         let (pixel_width, pixel_height) = expected.dimensions();
         assert_eq!(actual.dimensions(), (pixel_width, pixel_height));
         for (col, row) in [(1, 1), (4, 1), (1, 4), (4, 4)] {
