@@ -147,8 +147,9 @@ feature.
 **Export PDF** preserves supported imported PDF page content, including original
 text, vectors and compressed scans. Rectangular crops and 90° rotations keep the
 original physical scale. FastFill annotations appear on top as a transparent
-overlay. Perspective corrections, color adjustments and some PDFs with existing
-interactive or document-level features use flattened export.
+overlay sized to the exported page. Overlays render at up to 300 DPI within the
+per-image raster limit. Perspective corrections, color adjustments and some PDFs
+with existing interactive or document-level features use flattened export.
 
 Flattened pages render at up to 300 DPI, reduced as needed to fit the export
 raster budget. They use high-quality JPEG (quality 95) or lossless compression

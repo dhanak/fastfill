@@ -4,9 +4,10 @@ use super::render::draw_annotation;
 use fastfill::annotations::{Annotations, OwnedAnnotation};
 use fastfill::correction::{PageCorrection, correct_image};
 use fastfill::geometry::{Rect, Size as PageSize, fit_contain};
+use fastfill::image_input::MAX_IMAGE_PIXELS;
 use fastfill::pdf_import::{
-    DEFAULT_PDF_DPI, MAX_PDF_BYTES, PdfStage, fit_raster_sizes, open_pdf,
-    raster_pdf_page_for_export, raster_size,
+    MAX_PDF_BYTES, PdfStage, fit_raster_sizes, open_pdf,
+    raster_pdf_page_for_export,
 };
 use fastfill::project::{MAXIMUM_PAGES, PdfPageSource};
 use iced::advanced::Renderer as _;
@@ -40,7 +41,7 @@ struct PdfSource {
 #[derive(Clone, Copy)]
 struct Raster {
     dimensions: (u32, u32),
-    dpi: u16,
+    scale: f32,
 }
 
 impl ExportPage {
@@ -84,8 +85,9 @@ pub(crate) async fn export_pdf(
         return Err("PDF export requires between 1 and 100 pages.".into());
     }
     let preserve = !lossless && pages.iter().any(|p| p.source_pdf.is_some());
-    let sizes =
-        raster_plan(&pages, |_, page| preserve && page.source_pdf.is_some())?;
+    let sizes = (!preserve)
+        .then(|| raster_plan(&pages, |_| None))
+        .transpose()?;
     let stage = if preserve {
         PdfStage::Interpreting
     } else {
@@ -108,10 +110,9 @@ pub(crate) async fn export_pdf(
     } else {
         vec![None; pages.len()]
     };
-    let sizes = if preserve {
-        raster_plan(&pages, |i, _| backgrounds[i].is_some())?
-    } else {
-        sizes
+    let sizes = match sizes {
+        Some(sizes) => sizes,
+        None => raster_plan(&pages, |i| backgrounds[i].map(|page| page.size))?,
     };
     let mut renderer = None;
     for (index, ((page, raster), background)) in
@@ -174,12 +175,12 @@ pub(crate) async fn export_pdf(
 
 fn raster_plan(
     pages: &[ExportPage],
-    preserves_background: impl Fn(usize, &ExportPage) -> bool,
+    preserved_size: impl Fn(usize) -> Option<PageSize>,
 ) -> Result<Vec<Option<Raster>>, String> {
     let flattened = pages
         .iter()
         .enumerate()
-        .filter(|(index, page)| !preserves_background(*index, page))
+        .filter(|(index, _)| preserved_size(*index).is_none())
         .map(|(_, page)| (page.size.width, page.size.height));
     let (sizes, dpi) = fit_raster_sizes(flattened, MAX_FLATTENED_PIXELS)
         .ok_or("Flattened PDF pages exceed raster limits even at 72 DPI.")?;
@@ -188,20 +189,33 @@ fn raster_plan(
         .iter()
         .enumerate()
         .map(|(index, page)| {
-            if !preserves_background(index, page) {
+            let Some(size) = preserved_size(index) else {
                 return Ok(Some(Raster {
                     dimensions: sizes.next().expect("planned flattened page"),
-                    dpi,
+                    scale: f32::from(dpi) / 72.0,
                 }));
-            }
+            };
             if page.annotations.is_empty() {
                 return Ok(None);
             }
-            let dimensions = raster_size(page.size.width, page.size.height)
-                .map_err(|error| error.to_string())?;
+            // Fit the editor aspect within the PDF page; embedding spans it.
+            let fit = fit_contain(
+                page.size,
+                Rect::new(0.0, 0.0, size.width, size.height),
+            )
+            .ok_or("PDF page dimensions are invalid.")?
+            .page_rect();
+            let overlay =
+                (fit.width.min(size.width), fit.height.min(size.height));
+            let (overlay_sizes, overlay_dpi) =
+                fit_raster_sizes(std::iter::once(overlay), MAX_IMAGE_PIXELS)
+                    .ok_or(
+                        "Annotation overlay exceeds raster limits at 72 DPI.",
+                    )?;
             Ok(Some(Raster {
-                dimensions,
-                dpi: DEFAULT_PDF_DPI,
+                dimensions: overlay_sizes[0],
+                scale: fit.width / page.size.width
+                    * (f32::from(overlay_dpi) / 72.0),
             }))
         })
         .collect()
@@ -391,7 +405,7 @@ fn rasterize(
         page,
         Raster {
             dimensions,
-            dpi: DEFAULT_PDF_DPI,
+            scale: f32::from(fastfill::pdf_import::DEFAULT_PDF_DPI) / 72.0,
         },
         false,
     )
@@ -439,7 +453,7 @@ fn draw_raster(
     let dimensions = raster.dimensions;
     let pixels = renderer.screenshot(
         iced::Size::new(dimensions.0, dimensions.1),
-        f32::from(raster.dpi) / 72.0,
+        raster.scale,
         if overlay {
             Color::TRANSPARENT
         } else {

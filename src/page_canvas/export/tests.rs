@@ -11,17 +11,20 @@ fn oversized_flattened_batches_use_the_highest_dpi_that_fits() {
     let pages: Vec<_> = (0..24)
         .map(|_| blank(PageSize::new(612.0, 792.0)))
         .collect();
-    let flattened = raster_plan(&pages, |_, _| false).unwrap();
+    let flattened = raster_plan(&pages, |_| None).unwrap();
     assert!(flattened.iter().all(|raster| {
         let raster = raster.unwrap();
-        raster.dpi == 298 && raster.dimensions == (2_533, 3_278)
+        (raster.scale, raster.dimensions) == (298.0 / 72.0, (2_533, 3_278))
     }));
 
-    let mixed = raster_plan(&pages, |index, _| index == 0).unwrap();
+    let mixed = raster_plan(&pages, |index| {
+        (index == 0).then_some(PageSize::new(612.0, 792.0))
+    })
+    .unwrap();
     assert!(mixed[0].is_none());
     assert!(mixed[1..].iter().all(|raster| {
         let raster = raster.unwrap();
-        raster.dpi == 300 && raster.dimensions == (2_550, 3_300)
+        (raster.scale, raster.dimensions) == (300.0 / 72.0, (2_550, 3_300))
     }));
 }
 
@@ -36,13 +39,78 @@ fn reduced_dpi_render_keeps_bottom_right_mark() {
     let page = ExportPage::new(size, None, &annotations);
     let raster = Raster {
         dimensions: (144, 144),
-        dpi: 144,
+        scale: 144.0 / 72.0,
     };
     let pixels =
         draw_raster(&mut software_renderer(), &page, raster, false).unwrap();
     // At 144 DPI, the mark's center at (60, 60) points is (120, 120) pixels.
     let center = 4 * (120 * 144 + 120);
     assert_eq!(&pixels[center..center + 4], &[0, 0, 0, 255]);
+}
+
+#[test]
+fn tall_preserved_pdf_uses_its_physical_size_for_the_overlay() {
+    use hayro_write::hayro_syntax::object::Name;
+
+    let mut source = Pdf::new();
+    let [catalog, tree, page] = [1, 2, 3].map(Ref::new);
+    source.catalog(catalog).pages(tree);
+    source.pages(tree).kids([page]).count(1);
+    source
+        .page(page)
+        .parent(tree)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, 216.0, 2_592.0));
+
+    let size = PageSize::new(612.0, 7_344.0);
+    let mut annotations = Annotations::default();
+    annotations.set_tool(Tool::Rectangle);
+    annotations.set_color(AnnotationColor::Red);
+    annotations.set_filled(true);
+    annotations.begin(Pointer::Mouse, Point::new(153.0, 6_120.0), size);
+    annotations.finish(Pointer::Mouse, Point::new(459.0, 6_732.0), false);
+    let page = ExportPage::new(size, None, &annotations).with_pdf(
+        PdfPageSource {
+            document: uuid::Uuid::new_v4(),
+            page_index: 0,
+        },
+        Arc::new(source.finish()),
+        PageCorrection::default(),
+    );
+    let bytes = iced::futures::executor::block_on(export_pdf(
+        vec![page],
+        false,
+        async |_, _, _| true,
+    ))
+    .unwrap();
+    let output = open_pdf(bytes).unwrap();
+    let page = &output.pages()[0];
+    assert_eq!(page.render_dimensions(), (216.0, 2_592.0));
+    let overlay = page
+        .resources()
+        .get_x_object(&Name::new_unescaped(b"Image"))
+        .unwrap();
+    assert_eq!(overlay.dict().get::<u32>(b"Width"), Some(900));
+    assert_eq!(overlay.dict().get::<u32>(b"Height"), Some(10_800));
+    let pixels =
+        fastfill::pdf_import::raster_pdf_page(&output, 0, (90, 1_080)).unwrap();
+    let [red, green, blue, alpha] = pixels.get_pixel(45, 945).0;
+    assert!(red > 180 && green < 50 && blue < 50 && alpha == 255);
+    assert_eq!(pixels.get_pixel(45, 850).0, [255; 4]);
+}
+
+#[test]
+fn large_preserved_overlay_uses_highest_dpi_within_image_limit() {
+    let physical_size = PageSize::new(1_728.0, 2_304.0);
+    let editor_size = PageSize::new(612.0, 816.0);
+    let mut annotations = Annotations::default();
+    annotations.set_tool(Tool::Rectangle);
+    annotations.begin(Pointer::Mouse, Point::new(54.0, 54.0), editor_size);
+    assert!(annotations.finish(Pointer::Mouse, Point::new(66.0, 66.0), false));
+    let page = ExportPage::new(editor_size, None, &annotations);
+    let rasters = raster_plan(&[page], |_| Some(physical_size)).unwrap();
+    let overlay = rasters[0].unwrap();
+    assert_eq!(overlay.dimensions, (6_120, 8_160));
+    assert!((overlay.scale - 10.0).abs() < 0.001);
 }
 
 fn rotated_pdf_fixture(user_unit: f32) -> Vec<u8> {
