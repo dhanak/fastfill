@@ -6,6 +6,45 @@ fn blank(size: PageSize) -> ExportPage {
     ExportPage::new(size, None, &Annotations::default())
 }
 
+#[test]
+fn oversized_flattened_batches_use_the_highest_dpi_that_fits() {
+    let pages: Vec<_> = (0..24)
+        .map(|_| blank(PageSize::new(612.0, 792.0)))
+        .collect();
+    let flattened = raster_plan(&pages, |_, _| false).unwrap();
+    assert!(flattened.iter().all(|raster| {
+        let raster = raster.unwrap();
+        raster.dpi == 298 && raster.dimensions == (2_533, 3_278)
+    }));
+
+    let mixed = raster_plan(&pages, |index, _| index == 0).unwrap();
+    assert!(mixed[0].is_none());
+    assert!(mixed[1..].iter().all(|raster| {
+        let raster = raster.unwrap();
+        raster.dpi == 300 && raster.dimensions == (2_550, 3_300)
+    }));
+}
+
+#[test]
+fn reduced_dpi_render_keeps_bottom_right_mark() {
+    let size = PageSize::new(72.0, 72.0);
+    let mut annotations = Annotations::default();
+    annotations.set_tool(Tool::Rectangle);
+    annotations.set_filled(true);
+    annotations.begin(Pointer::Mouse, Point::new(54.0, 54.0), size);
+    assert!(annotations.finish(Pointer::Mouse, Point::new(66.0, 66.0), false));
+    let page = ExportPage::new(size, None, &annotations);
+    let raster = Raster {
+        dimensions: (144, 144),
+        dpi: 144,
+    };
+    let pixels =
+        draw_raster(&mut software_renderer(), &page, raster, false).unwrap();
+    // At 144 DPI, the mark's center at (60, 60) points is (120, 120) pixels.
+    let center = 4 * (120 * 144 + 120);
+    assert_eq!(&pixels[center..center + 4], &[0, 0, 0, 255]);
+}
+
 fn rotated_pdf_fixture(user_unit: f32) -> Vec<u8> {
     use pdf_writer::{Finish as _, Str};
 
@@ -220,7 +259,7 @@ fn export_preflights_the_entire_document_before_rendering() {
         vec![blank(PageSize::new(72.0, f32::NAN))],
         vec![blank(PageSize::new(10_000.0, 10_000.0))],
         (0..12)
-            .map(|_| blank(PageSize::new(1_000.0, 1_000.0)))
+            .map(|_| blank(PageSize::new(4_200.0, 4_200.0)))
             .collect(),
     ] {
         let result = iced::futures::executor::block_on(export_pdf(

@@ -5,7 +5,8 @@ use fastfill::annotations::{Annotations, OwnedAnnotation};
 use fastfill::correction::{PageCorrection, correct_image};
 use fastfill::geometry::{Rect, Size as PageSize, fit_contain};
 use fastfill::pdf_import::{
-    MAX_PDF_BYTES, PdfStage, open_pdf, raster_pdf_page_for_export, raster_size,
+    DEFAULT_PDF_DPI, MAX_PDF_BYTES, PdfStage, fit_raster_sizes, open_pdf,
+    raster_pdf_page_for_export, raster_size,
 };
 use fastfill::project::{MAXIMUM_PAGES, PdfPageSource};
 use iced::advanced::Renderer as _;
@@ -21,6 +22,8 @@ use std::sync::Arc;
 
 mod preserved;
 
+const MAX_FLATTENED_PIXELS: u64 = 200_000_000;
+
 pub(crate) struct ExportPage {
     size: PageSize,
     image: Option<Handle>,
@@ -32,6 +35,12 @@ struct PdfSource {
     page: PdfPageSource,
     bytes: Arc<Vec<u8>>,
     correction: PageCorrection,
+}
+
+#[derive(Clone, Copy)]
+struct Raster {
+    dimensions: (u32, u32),
+    dpi: u16,
 }
 
 impl ExportPage {
@@ -105,20 +114,21 @@ pub(crate) async fn export_pdf(
         sizes
     };
     let mut renderer = None;
-    for (index, ((page, dimensions), background)) in
+    for (index, ((page, raster), background)) in
         pages.iter().zip(sizes).zip(backgrounds).enumerate()
     {
         if index > 0 || preserve {
             report(&mut progress, index, pages.len(), PdfStage::Rasterizing)
                 .await?;
         }
-        let image = if let Some(dimensions) = dimensions {
+        let image = if let Some(raster) = raster {
             if renderer.is_none() {
                 renderer = Some(new_renderer().await?);
             }
             let renderer = renderer.as_mut().expect("initialized above");
+            let dimensions = raster.dimensions;
             let mut pixels =
-                draw_raster(renderer, page, dimensions, background.is_some())?;
+                draw_raster(renderer, page, raster, background.is_some())?;
             report(&mut progress, index, pages.len(), PdfStage::Encoding)
                 .await?;
             let image = ids.bump();
@@ -165,30 +175,34 @@ pub(crate) async fn export_pdf(
 fn raster_plan(
     pages: &[ExportPage],
     preserves_background: impl Fn(usize, &ExportPage) -> bool,
-) -> Result<Vec<Option<(u32, u32)>>, String> {
-    let mut total_pixels = 0_u64;
+) -> Result<Vec<Option<Raster>>, String> {
+    let flattened = pages
+        .iter()
+        .enumerate()
+        .filter(|(index, page)| !preserves_background(*index, page))
+        .map(|(_, page)| (page.size.width, page.size.height));
+    let (sizes, dpi) = fit_raster_sizes(flattened, MAX_FLATTENED_PIXELS)
+        .ok_or("Flattened PDF pages exceed raster limits even at 72 DPI.")?;
+    let mut sizes = sizes.into_iter();
     pages
         .iter()
         .enumerate()
         .map(|(index, page)| {
-            let preserved = preserves_background(index, page);
-            if preserved && page.annotations.is_empty() {
+            if !preserves_background(index, page) {
+                return Ok(Some(Raster {
+                    dimensions: sizes.next().expect("planned flattened page"),
+                    dpi,
+                }));
+            }
+            if page.annotations.is_empty() {
                 return Ok(None);
             }
-            let (width, height) =
-                raster_size(page.size.width, page.size.height)
-                    .map_err(|error| error.to_string())?;
-            // Only flattened backgrounds spend the aggregate raster budget.
-            // A preserved page renders its annotation layer one at a time.
-            if !preserved {
-                total_pixels += u64::from(width) * u64::from(height);
-                if total_pixels > 200_000_000 {
-                    return Err(
-                        "Flattened PDF pages exceed 200 megapixels.".into()
-                    );
-                }
-            }
-            Ok(Some((width, height)))
+            let dimensions = raster_size(page.size.width, page.size.height)
+                .map_err(|error| error.to_string())?;
+            Ok(Some(Raster {
+                dimensions,
+                dpi: DEFAULT_PDF_DPI,
+            }))
         })
         .collect()
 }
@@ -372,13 +386,21 @@ fn rasterize(
     page: &ExportPage,
     dimensions: (u32, u32),
 ) -> Result<Vec<u8>, String> {
-    draw_raster(renderer, page, dimensions, false)
+    draw_raster(
+        renderer,
+        page,
+        Raster {
+            dimensions,
+            dpi: DEFAULT_PDF_DPI,
+        },
+        false,
+    )
 }
 
 fn draw_raster(
     renderer: &mut Renderer,
     page: &ExportPage,
-    dimensions: (u32, u32),
+    raster: Raster,
     overlay: bool,
 ) -> Result<Vec<u8>, String> {
     // Draw in page points, just like the editor. DPI belongs to the output
@@ -414,9 +436,10 @@ fn draw_raster(
             renderer.draw_geometry(geometry);
         });
     }
+    let dimensions = raster.dimensions;
     let pixels = renderer.screenshot(
         iced::Size::new(dimensions.0, dimensions.1),
-        300.0 / 72.0,
+        f32::from(raster.dpi) / 72.0,
         if overlay {
             Color::TRANSPARENT
         } else {
