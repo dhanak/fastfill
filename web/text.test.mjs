@@ -4,7 +4,7 @@ import {
   closeTextEditor, openTextEditor, restoreText, showTextEditor,
 } from "./text.mjs";
 
-test("touch release focuses text and close returns the latest draft", () => {
+test("touch text keeps untouched line endings and saves edits", () => {
   const fields = [];
   class Element extends EventTarget {
     children = [];
@@ -18,9 +18,14 @@ test("touch release focuses text and close returns the latest draft", () => {
     }
     remove() { fields.splice(fields.indexOf(this), 1); }
   }
+  class Textarea extends Element {
+    #value = "";
+    get value() { return this.#value; }
+    set value(value) { this.#value = value.replace(/\r\n?/g, "\n"); }
+  }
   const canvas = new Element();
   globalThis.document = {
-    createElement: () => new Element(),
+    createElement: (tag) => tag === "textarea" ? new Textarea() : new Element(),
     body: { append: (field) => fields.push(field) },
     querySelector: () => canvas,
     activeElement: canvas,
@@ -36,7 +41,7 @@ test("touch release focuses text and close returns the latest draft", () => {
   };
   const events = [];
   const notify = (...event) => events.push(event);
-  openTextEditor("a😀\nb", 3, 10_000, 17n, notify);
+  openTextEditor("a😀\r\nb", 3, 10_000, 17n, notify);
   const [panel] = fields;
   const [fieldGroup, actions] = panel.children;
   const [field, error] = fieldGroup.children;
@@ -89,7 +94,8 @@ test("touch release focuses text and close returns the latest draft", () => {
   assert.equal(document.activeElement, canvas);
 
   window.ontouchend = null;
-  openTextEditor("", 0, 10_000, 18n, notify);
+  const original = "first\r\nsecond";
+  openTextEditor(original, 0, 10_000, 18n, notify);
   const [touchPanel] = fields;
   const [touchField] = touchPanel.children[0].children;
   release(18);
@@ -101,5 +107,6 @@ test("touch release focuses text and close returns the latest draft", () => {
   });
   canvas.dispatchEvent(end);
   assert.equal(document.activeElement, touchField);
-  closeTextEditor();
+  assert.equal(touchField.value, "first\nsecond");
+  assert.equal(closeTextEditor(), original);
 });

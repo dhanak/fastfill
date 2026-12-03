@@ -17,6 +17,8 @@ export function openTextEditor(value, caret, limit, finger, notify) {
   input.rows = 2;
   input.maxLength = limit;
   input.value = value;
+  // The textarea normalizes line endings on assignment.
+  const initialValue = input.value;
   input.setSelectionRange(caret, caret);
   const actions = document.createElement("div");
   const listeners = new AbortController();
@@ -41,7 +43,10 @@ export function openTextEditor(value, caret, limit, finger, notify) {
   field.append(input, error);
   panel.append(field, actions);
   document.body.append(panel);
-  editor = { canvas, panel, input, error, listeners, notify };
+  editor = {
+    canvas, panel, input, error, listeners, notify,
+    originalValue: value, initialValue,
+  };
 
   // Focus within the real touch gesture so Safari can open its keyboard.
   const touchEvents = canvas && "ontouchend" in window;
@@ -78,12 +83,15 @@ export function showTextEditor(visible, restoreFocus) {
 
 export function closeTextEditor() {
   if (!editor) return "";
-  const { canvas, panel, input, listeners, notify } = editor;
+  const {
+    canvas, panel, input, listeners, notify, originalValue, initialValue,
+  } = editor;
+  const draft = input.value;
   const hadFocus = panel.contains(document.activeElement);
   editor = undefined;
   listeners.abort();
   panel.remove();
   notify(3, "");
   if (hadFocus) canvas?.focus({ preventScroll: true });
-  return input.value;
+  return draft === initialValue ? originalValue : draft;
 }
