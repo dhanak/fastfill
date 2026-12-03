@@ -180,6 +180,7 @@ pub(crate) enum Message {
     CancelProjectName,
     ExportPdf,
     ExportPdfLossless,
+    ContinuePdfExport,
     CancelPdfExport,
     PdfExportProgress(u64, usize, usize, fastfill::pdf_import::PdfStage),
     PdfExported(u64, Result<Option<export_io::ExportReceipt>, String>),

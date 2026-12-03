@@ -32,6 +32,47 @@ fn saved(state: &mut FastFill) {
 }
 
 #[test]
+fn cropped_pdf_warns_before_default_export_and_allows_cancellation() {
+    use crate::app::pdf::PreparedPage;
+    use iced::widget::image::Handle;
+
+    let mut state = FastFill::default();
+    assert!(state.pages.import_pdf(
+        &[PreparedPage {
+            dimensions: (600, 900),
+            thumbnail: Handle::from_rgba(1, 1, vec![255; 4]),
+        }],
+        &Arc::new(Vec::new()),
+    ));
+    let crop = &mut state.pages.current_mut().metadata.crop;
+    crop.top_right.x = 0.75;
+    crop.bottom_right.x = 0.75;
+
+    let _ = update(&mut state, Message::ExportPdf);
+    assert!(matches!(
+        state.project.operation,
+        Operation::WarnCroppedPdfExport
+    ));
+    assert!(crate::app::confirmation::view(&state).is_some());
+    let _ = update(&mut state, Message::CancelInteraction);
+    assert!(state.project.is_idle());
+    let _ = update(&mut state, Message::ContinuePdfExport);
+    assert!(state.project.is_idle());
+
+    let _ = update(&mut state, Message::ExportPdf);
+    let _ = update(&mut state, Message::ContinuePdfExport);
+    let Operation::ExportingPdf { id, .. } = state.project.operation else {
+        panic!("continuing should start export");
+    };
+    let _ = update(&mut state, Message::PdfExported(id, Ok(None)));
+    let _ = update(&mut state, Message::ExportPdfLossless);
+    assert!(matches!(
+        state.project.operation,
+        Operation::ExportingPdf { .. }
+    ));
+}
+
+#[test]
 fn successful_export_preserves_project_identity_dirty_state_and_history() {
     for clean in [false, true] {
         let mut state = annotated_page();

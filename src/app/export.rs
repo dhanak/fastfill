@@ -3,7 +3,8 @@
 use super::export_io::{ExportReceipt, pick_and_export};
 use super::project::Operation;
 use super::{FastFill, ImagePicker, Message};
-use crate::page_canvas::export::ExportPage;
+use crate::page_canvas::export::{ExportPage, may_retain_cropped_content};
+use fastfill::correction::PageCorrection;
 use fastfill::pdf_import::PdfStage;
 use iced::Task;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,9 +18,22 @@ pub(super) fn update(
     state: &mut FastFill,
     message: &Message,
 ) -> Option<Task<Message>> {
+    let warning_open =
+        matches!(state.project.operation, Operation::WarnCroppedPdfExport);
     match message {
         Message::ExportPdf => Some(begin(state, false)),
         Message::ExportPdfLossless => Some(begin(state, true)),
+        Message::ContinuePdfExport => Some(if warning_open {
+            start(state, false)
+        } else {
+            Task::none()
+        }),
+        Message::CancelPdfExport | Message::CancelInteraction
+            if warning_open =>
+        {
+            finish(state, &Ok(None));
+            Some(Task::none())
+        }
         Message::CancelPdfExport => {
             if let Operation::ExportingPdf { cancel, .. } =
                 &state.project.operation
@@ -92,6 +106,22 @@ fn begin(state: &mut FastFill, lossless: bool) -> Task<Message> {
     }
     state.accept_text();
     state.cancel_interaction();
+    if !lossless
+        && state.pages.iter().any(|page| {
+            let correction = PageCorrection::from(&page.metadata);
+            page.metadata.source_pdf.is_some_and(|source| {
+                state.pages.pdf_sources.contains_key(&source.document)
+                    && may_retain_cropped_content(correction)
+            })
+        })
+    {
+        state.project.operation = Operation::WarnCroppedPdfExport;
+        return Task::none();
+    }
+    start(state, lossless)
+}
+
+fn start(state: &mut FastFill, lossless: bool) -> Task<Message> {
     let pages = state
         .pages
         .iter()
@@ -110,7 +140,7 @@ fn begin(state: &mut FastFill, lossless: bool) -> Task<Message> {
                 output.with_pdf(
                     source,
                     bytes.clone(),
-                    fastfill::correction::PageCorrection::from(&page.metadata),
+                    PageCorrection::from(&page.metadata),
                 )
             } else {
                 output

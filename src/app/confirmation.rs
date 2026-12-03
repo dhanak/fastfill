@@ -10,6 +10,19 @@ pub(super) fn view(state: &FastFill) -> Option<Element<'static, Message>> {
     let action = |label: &'static str, message| {
         action_button(label, Some(message)).width(Fill)
     };
+    if matches!(state.project.operation, Operation::WarnCroppedPdfExport) {
+        return Some(dialog(
+            "Cropped PDF content",
+            "The exported PDF may contain recoverable text or images outside \
+             the visible crop. To export only visible pixels, select Cancel, \
+             then choose Export lossless PDF.",
+            row![
+                action("Cancel", Message::CancelPdfExport),
+                action("Continue", Message::ContinuePdfExport)
+                    .style(appearance::primary_action),
+            ],
+        ));
+    }
     if let Operation::Confirm(leave) = state.project.operation {
         let description = match leave {
             LeaveAction::New => "Save changes before starting a new project?",

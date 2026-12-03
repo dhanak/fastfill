@@ -158,9 +158,9 @@ Commands to flatten the entire document with lossless compression.
 
 The editable project stores the complete original PDF for as long as any of its
 pages are used. A project can therefore contain source pages you removed from
-the page list. Export follows the page list. A preserved PDF can still contain
-content outside the visible crop. Use **Export lossless PDF** to share only the
-visible page pixels.
+the page list. Export follows the page list. FastFill warns before exporting a
+rectangular crop that may retain content outside the visible area. Use **Export
+lossless PDF** to share only the visible page pixels.
 
 Projects hold up to 100 pages, including at most 20 image or blank pages. An
 image may be at most 50 megapixels, with a 200-megapixel budget across source

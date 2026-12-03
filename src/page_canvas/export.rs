@@ -9,7 +9,7 @@ use fastfill::pdf_import::{
     MAX_PDF_BYTES, PdfStage, fit_raster_sizes, open_pdf,
     raster_pdf_page_for_export,
 };
-use fastfill::project::{MAXIMUM_PAGES, PdfPageSource};
+use fastfill::project::{CropQuad, MAXIMUM_PAGES, PdfPageSource};
 use iced::advanced::Renderer as _;
 use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::renderer::Headless;
@@ -74,6 +74,11 @@ impl ExportPage {
         });
         self
     }
+}
+
+pub(crate) fn may_retain_cropped_content(correction: PageCorrection) -> bool {
+    correction.crop != CropQuad::default()
+        && preserved::can_preserve(correction)
 }
 
 pub(crate) async fn export_pdf(

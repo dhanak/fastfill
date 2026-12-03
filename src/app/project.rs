@@ -36,6 +36,7 @@ pub(super) enum Operation {
         cancel: Arc<std::sync::atomic::AtomicBool>,
         progress: f32,
     },
+    WarnCroppedPdfExport,
     ExportingPdf {
         id: u64,
         cancel: Arc<std::sync::atomic::AtomicBool>,

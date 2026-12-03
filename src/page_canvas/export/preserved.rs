@@ -125,7 +125,7 @@ pub(super) async fn extract(
     Ok(backgrounds)
 }
 
-fn can_preserve(correction: PageCorrection) -> bool {
+pub(super) fn can_preserve(correction: PageCorrection) -> bool {
     correction.filter == PageFilterSettings::default()
         && correction.brightness == 0
         && correction.crop.is_axis_aligned()
