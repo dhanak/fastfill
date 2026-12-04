@@ -226,7 +226,7 @@ fn pdf_sources_and_annotations_survive_a_project_round_trip() {
         Message::PdfImported(id, Ok(Some(Arc::new(batch)))),
     );
     assert_eq!(state.image_directory, Some(PathBuf::from("forms")));
-    assert!(state.image().is_none());
+    assert!(state.pages.current().original().is_none());
     super::super::pdf_preview::resolve_pending(&mut state);
     let _ = update(&mut state, Message::SetTool(Tool::Rectangle));
     let _ = update(
@@ -275,10 +275,9 @@ fn pdf_sources_and_annotations_survive_a_project_round_trip() {
         assert!(!page.annotations.can_undo());
     }
     let _ = update(&mut state, Message::SelectPage(1));
-    assert!(state.image().is_none());
+    assert!(state.pages.current().original().is_none());
     super::super::pdf_preview::resolve_pending(&mut state);
-    let info = state.image().unwrap().info;
-    assert_eq!((info.width, info.height), original_size,);
+    assert_eq!(raster_dimensions(&state), original_size);
     assert_eq!(state.pages.current().size.width, 612.0);
     state.pages.delete_active();
     assert!(state.pages.pdf_sources.is_empty());
@@ -323,18 +322,18 @@ fn larger_pdf_projects_keep_only_the_active_raster_and_regenerate_history() {
         state
             .pages
             .iter()
-            .all(|p| p.image.is_none() && p.thumbnail().is_some())
+            .all(|p| p.original().is_none() && p.thumbnail().is_some())
     );
 
     let _ = update(&mut state, Message::SelectPage(23));
     resolve_pending(&mut state); // The first page's late result is stale.
-    assert!(state.pages.iter().all(|p| p.image.is_none()));
+    assert!(state.pages.iter().all(|p| p.original().is_none()));
     resolve_pending(&mut state);
-    let info = state.image().unwrap().info;
+    let (width, height) = raster_dimensions(&state);
     let rotated = Handle::from_rgba(
-        info.height,
-        info.width,
-        [255, 0, 0, 255].repeat((info.width * info.height) as usize),
+        height,
+        width,
+        [255, 0, 0, 255].repeat((width * height) as usize),
     );
     state
         .pages
@@ -347,24 +346,31 @@ fn larger_pdf_projects_keep_only_the_active_raster_and_regenerate_history() {
             rotated,
         )
         .unwrap();
-    assert!(state.image().is_some());
+    assert!(state.pages.current().original().is_some());
 
     let _ = update(&mut state, Message::SelectPage(0));
-    assert!(state.pages.iter().all(|p| p.image.is_none()));
+    assert!(state.pages.iter().all(|p| p.original().is_none()));
     resolve_pending(&mut state);
     let _ = update(&mut state, Message::SelectPage(23));
     // The queue can have picked up the invalidated thumbnail while page 0
     // was active. It must still run the canvas job for the selected page.
-    while state.image().is_none() {
+    while state.pages.current().original().is_none() {
         resolve_pending(&mut state);
-        assert!(state.pages.current().pdf_preview_error.is_none());
+        assert!(state.pages.current().pdf().unwrap().error.is_none());
     }
     let _ = update(&mut state, Message::Undo);
     assert_eq!(state.pages.current().metadata.rotation_quarter_turns, 0);
-    assert!(state.image().is_none());
+    assert!(state.pages.current().original().is_none());
     resolve_pending(&mut state);
-    assert_eq!(state.image().unwrap().info, info);
-    assert_eq!(state.pages.iter().filter(|p| p.image.is_some()).count(), 1);
+    assert_eq!(raster_dimensions(&state), (width, height));
+    assert_eq!(
+        state
+            .pages
+            .iter()
+            .filter(|p| p.original().is_some())
+            .count(),
+        1
+    );
 
     let snapshot = super::super::project_io::encode_snapshot(
         state.project_snapshot().unwrap(),
@@ -422,4 +428,27 @@ fn prepare_test_batch(source: &[u8]) -> PdfBatch {
         source,
         directory: None,
     }
+}
+
+fn raster_dimensions(state: &FastFill) -> (u32, u32) {
+    let Some(Handle::Rgba { width, height, .. }) =
+        state.pages.current().original()
+    else {
+        panic!("expected a rendered PDF page");
+    };
+    (*width, *height)
+}
+
+#[test]
+fn import_completion_reaches_its_owner_behind_a_foreground_panel() {
+    let mut state = FastFill::default();
+    let id = begin(&mut state);
+    state.show_shortcuts = true;
+    let _ = update(
+        &mut state,
+        Message::PdfImported(id, Err("Read failed.".into())),
+    );
+    assert!(state.project.is_idle());
+    assert!(state.show_shortcuts);
+    assert!(state.status.contains("Read failed"));
 }

@@ -32,6 +32,7 @@ pub(crate) struct ExportPage {
     source_pdf: Option<PdfSource>,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct PdfSource {
     page: PdfPageSource,
     bytes: Arc<Vec<u8>>,
@@ -426,6 +427,10 @@ fn png_stream(
     )
     .write_image(samples, width, height, color)
     .map_err(|error| format!("PDF image compression failed: {error}"))?;
+    png_image_data(&png)
+}
+
+fn png_image_data(png: &[u8]) -> Result<Vec<u8>, String> {
     // Only parse our own PNG encoder output. Reuse its filtered image stream
     // directly: PDF supports PNG predictors, without decoding/recompressing.
     let mut chunks = &png[8..];

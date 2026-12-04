@@ -1,133 +1,109 @@
 #![cfg(feature = "pdf-import")]
 
 use fastfill::pdf_import::{
-    MAX_PDF_BYTES, PdfStage, import_pdf, import_pdf_with_progress,
-    import_pdf_with_progress_limited, import_pdf_with_progress_limited_async,
-    raster_size, validate_pdf_length,
+    MAX_PDF_BYTES, PdfImportError, PdfPreview, PdfStage, fit_raster_sizes,
+    inspect_previews, open_pdf, raster_pdf_page, raster_size,
+    validate_pdf_length,
 };
 use std::fmt::Write;
+use std::future::{Future, poll_fn};
+use std::task::{Context, Poll, Waker};
+
+fn inspect(
+    source: Vec<u8>,
+    available: usize,
+) -> Result<Vec<PdfPreview>, PdfImportError> {
+    let mut task =
+        std::pin::pin!(inspect_previews(source, available, async |_, _, _| {
+            true
+        },));
+    let Poll::Ready(result) =
+        task.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+    else {
+        panic!("this callback does not yield");
+    };
+    result
+}
 
 #[test]
-fn input_and_raster_limits_reject_invalid_values_before_allocation() {
+fn raster_limits_check_geometry_and_fit_the_export_budget() {
     assert!(validate_pdf_length(0).is_err());
     assert!(validate_pdf_length(MAX_PDF_BYTES + 1).is_err());
-    assert!(validate_pdf_length(1).is_ok());
     assert_eq!(raster_size(612.0, 792.0).unwrap(), (2_550, 3_300));
     assert_eq!(raster_size(72.01, 144.01).unwrap(), (301, 601));
-    for (width, height) in [
+    for size in [
         (0.0, 72.0),
         (-1.0, 72.0),
-        (f32::NAN, 72.0),
         (72.0, f32::INFINITY),
+        (f32::NAN, 72.0),
         (1e8, 72.0),
         (10_000.0, 10_000.0),
     ] {
-        assert!(raster_size(width, height).is_err());
+        assert!(raster_size(size.0, size.1).is_err());
     }
+    let pages = std::iter::repeat_n((1190.64, 1683.12), 9);
+    assert_eq!(fit_raster_sizes(&pages, 200_000_000).unwrap().1, 239);
+    assert!(fit_raster_sizes(&pages, 5_000).is_none());
 }
 
 #[test]
-fn reports_work_stages_and_returns_the_pixels_used_for_encoding() {
-    let mut stages = Vec::new();
-    let pages = import_pdf_with_progress(
-        pdf(&[(72.0, 72.0, "", "")]),
-        20,
-        |done, total, stage| {
-            stages.push((done, total, stage));
-            true
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        stages,
-        [
-            (0, 0, PdfStage::Parsing),
-            (0, 1, PdfStage::Ready),
-            (0, 1, PdfStage::Interpreting),
-            (0, 1, PdfStage::Rasterizing),
-            (0, 1, PdfStage::Encoding),
-            (1, 1, PdfStage::Ready),
-        ]
-    );
-    let decoded = image::load_from_memory(&pages[0].bytes)
-        .unwrap()
-        .into_rgba8();
-    assert_eq!(decoded, pages[0].pixels);
-    assert!(
-        import_pdf_with_progress(
-            pdf(&[(72.0, 72.0, "", "")]),
-            20,
-            |_, _, stage| stage != PdfStage::Rasterizing
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn cooperative_import_waits_at_each_stage_and_rechecks_cancellation() {
+fn thumbnail_import_yields_and_rechecks_cancellation_at_each_stage() {
     use std::cell::RefCell;
-    use std::future::{Future, poll_fn};
-    use std::task::{Context, Poll, Waker};
-
     let source = pdf(&[(72.0, 72.0, "", "1 0 0 rg 0 0 36 36 re f")]);
-    let mut expected = Vec::new();
-    let original =
-        import_pdf_with_progress(source.clone(), 20, |done, total, stage| {
-            expected.push((done, total, stage));
-            true
-        })
-        .unwrap();
+    let expected = [
+        (0, 0, PdfStage::Parsing),
+        (0, 1, PdfStage::Ready),
+        (0, 1, PdfStage::Interpreting),
+        (0, 1, PdfStage::Rasterizing),
+        (1, 1, PdfStage::Ready),
+    ];
     for cancel_at in [
         None,
-        Some((0, PdfStage::Rasterizing)),
-        Some((1, PdfStage::Ready)),
+        Some(expected[0]),
+        Some(expected[3]),
+        Some(expected[4]),
     ] {
         let observed = RefCell::new(Vec::new());
-        let future = import_pdf_with_progress_limited_async(
-            source.clone(),
-            20,
-            200_000_000,
-            async |done, total, stage| {
-                observed.borrow_mut().push((done, total, stage));
+        let task =
+            inspect_previews(source.clone(), 20, async |done, total, stage| {
+                let step = (done, total, stage);
+                observed.borrow_mut().push(step);
                 let mut yielded = false;
                 poll_fn(|context| {
                     if std::mem::replace(&mut yielded, true) {
-                        Poll::Ready(cancel_at != Some((done, stage)))
+                        Poll::Ready(cancel_at != Some(step))
                     } else {
                         context.waker().wake_by_ref();
                         Poll::Pending
                     }
                 })
                 .await
-            },
-        );
-        let mut future = std::pin::pin!(future);
+            });
+        let mut task = std::pin::pin!(task);
         let mut context = Context::from_waker(Waker::noop());
         let mut checkpoints = 0;
         loop {
-            match future.as_mut().poll(&mut context) {
+            match task.as_mut().poll(&mut context) {
                 Poll::Pending => {
                     checkpoints += 1;
-                    assert_eq!(observed.borrow().len(), checkpoints);
                     assert_eq!(*observed.borrow(), expected[..checkpoints]);
                 }
                 Poll::Ready(result) => {
-                    if let Some((done, stage)) = cancel_at {
+                    if let Some(step) = cancel_at {
                         assert!(
                             result
                                 .unwrap_err()
                                 .to_string()
                                 .contains("canceled")
                         );
-                        assert_eq!(
-                            observed.borrow().last(),
-                            Some(&(done, 1, stage))
-                        );
+                        assert_eq!(observed.borrow().last(), Some(&step));
                     } else {
                         let pages = result.unwrap();
-                        assert_eq!(pages[0].pixels, original[0].pixels);
-                        assert_eq!(pages[0].bytes, original[0].bytes);
-                        assert_eq!(*observed.borrow(), expected);
+                        assert_eq!(
+                            pages[0].thumbnail.get_pixel(10, 150).0,
+                            [255, 0, 0, 255]
+                        );
+                        assert_eq!(checkpoints, expected.len());
                     }
                     break;
                 }
@@ -138,193 +114,100 @@ fn cooperative_import_waits_at_each_stage_and_rechecks_cancellation() {
 
 #[test]
 fn rejects_corrupt_empty_and_over_capacity_documents() {
-    assert!(import_pdf(b"not a PDF".to_vec(), 20, |_, _| true).is_err());
-    assert!(import_pdf(pdf(&[]), 20, |_, _| true).is_err());
+    assert!(inspect(b"not a PDF".to_vec(), 20).is_err());
+    assert!(inspect(pdf(&[]), 20).is_err());
     let pages = [(72.0, 72.0, "", ""); 21];
-    let error = import_pdf(pdf(&pages), 20, |_, _| true).unwrap_err();
-    assert!(error.to_string().contains("room"));
-    assert!(import_pdf(pdf(&pages[..1]), 0, |_, _| true).is_err());
+    assert!(
+        inspect(pdf(&pages), 20)
+            .unwrap_err()
+            .to_string()
+            .contains("room")
+    );
+    assert!(inspect(pdf(&pages[..1]), 0).is_err());
 }
 
 #[test]
-fn remaining_project_budget_is_checked_before_rasterization() {
-    let error = import_pdf_with_progress_limited(
-        pdf(&[(72.0, 72.0, "", "")]),
-        20,
-        5_000,
-        |_, _, _| true,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("remaining project image budget"));
-}
-
-#[test]
-fn lowered_resolution_is_reported_and_used_for_rendering() {
-    let pages = import_pdf_with_progress_limited(
-        pdf(&[(72.0, 72.0, "", "1 0 0 rg 0 0 72 72 re f")]),
-        20,
-        40_000,
-        |_, _, _| true,
-    )
-    .unwrap();
-    assert_eq!(pages[0].dpi, 200);
-    assert_eq!(pages[0].pixels.dimensions(), (200, 200));
-    assert_eq!(pages[0].pixels.get_pixel(190, 190).0, [255, 0, 0, 255]);
-}
-
-#[test]
-fn imports_pages_in_order_with_white_backgrounds_at_300_dpi() {
+fn preview_and_page_raster_preserve_order_geometry_and_background() {
     let source = pdf(&[
         (72.0, 144.0, "", "1 0 0 rg 0 0 36 36 re f"),
-        (144.0, 72.0, "", "0 0 1 rg 0 0 36 36 re f"),
+        (72.0, 144.0, "/Rotate 90", "0 0 1 rg 0 0 72 144 re f"),
+        (
+            144.0,
+            144.0,
+            "/CropBox [36 36 108 108] /UserUnit 2",
+            "0 1 0 rg 36 36 72 72 re f",
+        ),
     ]);
-    let pages = import_pdf(source, 20, |_, _| true).unwrap();
-    assert_eq!(pages.len(), 2);
-    assert_eq!((pages[0].info.width, pages[0].info.height), (300, 600));
-    assert_eq!((pages[1].info.width, pages[1].info.height), (600, 300));
-    for (page, expected) in pages.iter().zip([[255, 0, 0], [0, 0, 255]]) {
-        let image = image::load_from_memory(&page.bytes).unwrap().to_rgb8();
-        assert_eq!(image.get_pixel(20, image.height() - 20).0, expected);
-        assert_eq!(image.get_pixel(image.width() - 20, 20).0, [255; 3]);
-    }
-}
-
-#[test]
-fn honors_pdf_crop_and_rotation_without_stretching() {
-    let pages = import_pdf(
-        pdf(&[
-            (144.0, 72.0, "/Rotate 90", "1 0 0 rg 0 0 144 72 re f"),
-            (
-                144.0,
-                144.0,
-                "/CropBox [36 36 108 108]",
-                "0 1 0 rg 0 0 144 144 re f",
-            ),
-        ]),
-        20,
-        |_, _| true,
-    )
-    .unwrap();
-    assert_eq!((pages[0].info.width, pages[0].info.height), (300, 600));
-    assert_eq!((pages[1].info.width, pages[1].info.height), (300, 300));
-    let image = image::load_from_memory(&pages[1].bytes).unwrap().to_rgb8();
-    assert_eq!(image.get_pixel(150, 150).0, [0, 255, 0]);
-}
-
-#[test]
-fn preflights_all_dimensions_before_rendering_any_page() {
-    let mut progress = Vec::new();
-    let result = import_pdf(
-        pdf(&[(72.0, 72.0, "", ""), (1e8, 72.0, "", "")]),
-        20,
-        |done, total| {
-            progress.push((done, total));
-            true
-        },
-    );
-    assert!(result.is_err());
-    assert_eq!(progress, []);
-    let result = import_pdf_with_progress(
-        pdf(&[(1_000.0, 1_000.0, "", ""); 12]),
-        20,
-        |_, _, stage| stage != PdfStage::Ready,
-    );
-    assert!(result.unwrap_err().to_string().contains("canceled"));
-}
-
-#[test]
-fn honors_user_units_and_rejects_invalid_crop_geometry() {
-    let pages = import_pdf(
-        pdf(&[(72.0, 72.0, "/UserUnit 2", "1 0 0 rg 0 0 72 72 re f")]),
-        20,
-        |_, _| true,
-    )
-    .unwrap();
-    assert_eq!((pages[0].info.width, pages[0].info.height), (600, 600));
-    let image = image::load_from_memory(&pages[0].bytes).unwrap().to_rgb8();
-    assert_eq!(image.get_pixel(580, 580).0, [255, 0, 0]);
-    for extra in ["/UserUnit 0", "/CropBox [0 0 0 72]"] {
-        assert!(
-            import_pdf(pdf(&[(72.0, 72.0, extra, "")]), 20, |_, _| true)
-                .is_err()
+    let pages = inspect(source.clone(), 20).unwrap();
+    let pdf = open_pdf(source).unwrap();
+    for (index, (page, size, color)) in [
+        (&pages[0], (300, 600), [255, 0, 0, 255]),
+        (&pages[1], (600, 300), [0, 0, 255, 255]),
+        (&pages[2], (600, 600), [0, 255, 0, 255]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(page.dimensions, size);
+        let image = raster_pdf_page(&pdf, index, size).unwrap();
+        assert_eq!(image.get_pixel(20, size.1 - 20).0, color);
+        assert_eq!(
+            page.thumbnail.get_pixel(4, page.thumbnail.height() - 4).0,
+            color,
         );
+        if index == 0 {
+            assert_eq!(image.get_pixel(size.0 - 20, 20).0, [255; 4]);
+        }
     }
 }
 
 #[test]
-fn renderer_warnings_fail_the_whole_batch_instead_of_losing_content() {
-    let result = import_pdf(
-        pdf(&[
+fn rejects_invalid_geometry_and_reports_page_renderer_warnings() {
+    for pages in [
+        [(72.0, 72.0, "", ""), (1e8, 72.0, "", "")],
+        [(72.0, 72.0, "", ""), (72.0, 72.0, "/UserUnit 0", "")],
+        [
             (72.0, 72.0, "", ""),
-            (
-                72.0,
-                72.0,
-                "/Annots [<< /Subtype /Widget /Rect [0 0 36 36] /AP << >> >>]",
-                "",
-            ),
-        ]),
-        20,
-        |_, _| true,
-    );
-    assert!(result.unwrap_err().to_string().contains("page 2"));
-}
-
-#[test]
-fn cancellation_discards_the_batch_and_progress_is_monotonic() {
-    let mut progress = Vec::new();
-    let result =
-        import_pdf(pdf(&[(72.0, 72.0, "", ""); 3]), 20, |done, total| {
-            progress.push((done, total));
-            done < 1
-        });
-    assert!(result.unwrap_err().to_string().contains("canceled"));
-    assert_eq!(progress, [(0, 3), (1, 3)]);
-    for cancel_at in [0, 3] {
-        let result =
-            import_pdf(pdf(&[(72.0, 72.0, "", ""); 3]), 20, |done, _| {
-                done < cancel_at
-            });
-        assert!(result.unwrap_err().to_string().contains("canceled"));
+            (72.0, 72.0, "/CropBox [0 0 0 72]", ""),
+        ],
+    ] {
+        assert!(inspect(pdf(&pages), 20).is_err());
     }
+    let source = pdf(&[
+        (72.0, 72.0, "", ""),
+        (
+            72.0,
+            72.0,
+            "/Annots [<< /Subtype /Widget /Rect [0 0 36 36] /AP << >> >>]",
+            "",
+        ),
+    ]);
+    assert!(
+        inspect(source, 20)
+            .unwrap_err()
+            .to_string()
+            .contains("page 2")
+    );
 }
 
 #[test]
-fn standard_pdf_fonts_produce_visible_text_without_system_dependencies() {
-    let pages = import_pdf(
+fn previews_render_standard_fonts_and_the_printable_sample_form() {
+    for source in [
         pdf(&[(
             144.0,
             72.0,
             "",
             "0 g BT /F1 16 Tf 10 36 Td (Printed form) Tj ET",
         )]),
-        20,
-        |_, _| true,
-    )
-    .unwrap();
-    let image = image::load_from_memory(&pages[0].bytes).unwrap().to_rgb8();
-    let dark = image
-        .pixels()
-        .filter(|p| p.0.iter().all(|c| *c < 64))
-        .count();
-    assert!(dark > 500, "standard font text is missing: {dark}");
-}
-
-#[test]
-fn imports_the_printable_sample_form() {
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/samples/fastfill-camera-sample-form.pdf"
-    ))
-    .unwrap();
-    let pages = import_pdf(bytes, 20, |_, _| true).unwrap();
-    assert_eq!(pages.len(), 1);
-    let image = image::load_from_memory(&pages[0].bytes).unwrap().to_rgb8();
-    assert!(image.width() > 2_000 && image.height() > 3_000);
-    let dark = image
-        .pixels()
-        .filter(|p| p.0.iter().all(|c| *c < 64))
-        .count();
-    assert!(dark > 20_000, "form text/lines missing: {dark}");
+        include_bytes!("../docs/samples/fastfill-camera-sample-form.pdf")
+            .to_vec(),
+    ] {
+        let pages = inspect(source, 20).unwrap();
+        assert_eq!(pages.len(), 1);
+        let image = &pages[0].thumbnail;
+        assert_eq!(image.width().max(image.height()), 160);
+        assert!(image.pixels().any(|p| p.0[..3].iter().all(|c| *c < 64)));
+    }
 }
 
 // Minimal standards-compliant fixture builder; no extra test dependencies.

@@ -234,7 +234,7 @@ fn pdf_crop_and_rotation_preserve_annotation_orientation_and_weight() {
     send(&mut state, Event::Accept);
     assert!(!state.page_editor.is_open());
 
-    let Handle::Rgba { width, .. } = state.image().unwrap().display_handle()
+    let Handle::Rgba { width, .. } = state.pages.current().display().unwrap()
     else {
         panic!("expected a corrected PDF raster");
     };
@@ -332,7 +332,7 @@ fn finish_one(state: &mut FastFill) {
         .as_ref()
         .and_then(|draft| draft.original.as_ref())
         .map_or_else(
-            || Input::Image(state.image().unwrap().handle.clone()),
+            || Input::Image(state.pages.current().original().unwrap().clone()),
             |original| {
                 if auto_frame {
                     Input::Frame(original.clone())
@@ -392,7 +392,7 @@ fn cancel_and_escape_preserve_page_history_pixels_and_clean_state() {
         let mut state = state();
         let metadata = state.pages.current().metadata.clone();
         let shapes = state.annotations().shapes().cloned().collect::<Vec<_>>();
-        let display = state.image().unwrap().display_handle().clone();
+        let display = state.pages.current().display().unwrap().clone();
         let identity = state.pages.identity();
         send(&mut state, Event::Begin);
         send(&mut state, Event::Brightness(20));
@@ -411,7 +411,7 @@ fn cancel_and_escape_preserve_page_history_pixels_and_clean_state() {
             state.annotations().shapes().cloned().collect::<Vec<_>>(),
             shapes
         );
-        assert_eq!(state.image().unwrap().display_handle(), &display);
+        assert_eq!(state.pages.current().display().unwrap(), &display);
         assert_eq!(state.pages.identity(), identity);
     }
 }
@@ -422,7 +422,7 @@ fn accepts_current_preview_and_undo_redo_restore_page_and_annotations_together()
     let mut state = state();
     let metadata = state.pages.current().metadata.clone();
     let shape = state.annotations().shapes().next().unwrap().clone();
-    let display = state.image().unwrap().display_handle().clone();
+    let display = state.pages.current().display().unwrap().clone();
     send(&mut state, Event::Begin);
     send(&mut state, Event::Rotate(1));
     send(&mut state, Event::Brightness(15));
@@ -448,7 +448,7 @@ fn accepts_current_preview_and_undo_redo_restore_page_and_annotations_together()
     let _ = update(&mut state, Message::Undo);
     assert_eq!(state.pages.current().metadata, metadata);
     assert_eq!(state.annotations().shapes().next().unwrap().clone(), shape);
-    assert_eq!(state.image().unwrap().display_handle(), &display);
+    assert_eq!(state.pages.current().display().unwrap(), &display);
     assert!(!state.project.is_dirty(&state.pages));
     let _ = update(&mut state, Message::Redo);
     assert_eq!(
@@ -501,7 +501,7 @@ fn canceled_job_cannot_update_a_new_editor_session_or_commit_its_pixels() {
     let job = state.page_editor.running.as_ref().unwrap();
     let (old_id, settings) = (job.id, job.settings);
     let old_result = preview::build(
-        Input::Image(state.image().unwrap().handle.clone()),
+        Input::Image(state.pages.current().original().unwrap().clone()),
         settings,
     )
     .unwrap();
@@ -647,7 +647,7 @@ fn new_annotation_edits_invalidate_correction_redo_and_release_cached_versions()
     send(&mut state, Event::Brightness(10));
     settle(&mut state);
     send(&mut state, Event::Accept);
-    let handle = state.image().unwrap().display_handle().clone();
+    let handle = state.pages.current().display().unwrap().clone();
     let _ = update(&mut state, Message::Undo);
     let _ = update(
         &mut state,
@@ -655,10 +655,10 @@ fn new_annotation_edits_invalidate_correction_redo_and_release_cached_versions()
     );
     assert!(!state.annotations().can_redo());
     assert!(!state.annotations().uses_page_context(1));
-    let before = state.image().unwrap().display_handle().clone();
+    let before = state.pages.current().display().unwrap().clone();
     let _ = update(&mut state, Message::Redo);
-    assert_eq!(state.image().unwrap().display_handle(), &before);
-    assert_ne!(state.image().unwrap().display_handle(), &handle);
+    assert_eq!(state.pages.current().display().unwrap(), &before);
+    assert_ne!(state.pages.current().display().unwrap(), &handle);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -889,7 +889,7 @@ fn interleaved_annotation_and_page_edits_restore_each_cached_version() {
     let mut versions = vec![(
         state.pages.current().metadata.clone(),
         original.clone(),
-        state.image().unwrap().display_handle().clone(),
+        state.pages.current().display().unwrap().clone(),
     )];
     for event in [Event::Brightness(10), Event::Rotate(1)] {
         send(&mut state, Event::Begin);
@@ -899,7 +899,7 @@ fn interleaved_annotation_and_page_edits_restore_each_cached_version() {
         versions.push((
             state.pages.current().metadata.clone(),
             state.annotations().shapes().next().unwrap().clone(),
-            state.image().unwrap().display_handle().clone(),
+            state.pages.current().display().unwrap().clone(),
         ));
         let _ = update(
             &mut state,
@@ -911,7 +911,7 @@ fn interleaved_annotation_and_page_edits_restore_each_cached_version() {
         let _ = update(&mut state, Message::Undo);
         let (metadata, shape, display) = &versions[index];
         assert_eq!(&state.pages.current().metadata, metadata);
-        assert_eq!(state.image().unwrap().display_handle(), display);
+        assert_eq!(state.pages.current().display().unwrap(), display);
         if index == 0 {
             assert_eq!(
                 &state.annotations().shapes().next().unwrap().clone(),
@@ -928,5 +928,5 @@ fn interleaved_annotation_and_page_edits_restore_each_cached_version() {
         state.annotations().shapes().next().unwrap().clone(),
         versions[2].1
     );
-    assert_eq!(state.image().unwrap().display_handle(), &versions[2].2);
+    assert_eq!(state.pages.current().display().unwrap(), &versions[2].2);
 }

@@ -1,10 +1,8 @@
 //! A single worker renders the active PDF page and fills missing thumbnails.
 
-use super::{FastFill, Message};
-use crate::picker::ImportedImage;
+use super::{FastFill, Message, pages::PdfRaster};
 use fastfill::correction::{PageCorrection, correct_image};
 use fastfill::geometry::Size;
-use fastfill::image_input::{ImageFormatKind, ImageInfo};
 use fastfill::pdf_import::{open_pdf, raster_pdf_page, thumbnail_dimensions};
 use fastfill::project::PdfPageSource;
 use iced::Task;
@@ -36,13 +34,16 @@ struct Request {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Ready {
-    image: Option<ImportedImage>,
+    raster: Option<PdfRaster>,
     thumbnail: Handle,
 }
 
 pub(super) fn waiting(state: &FastFill) -> bool {
-    let page = state.pages.current();
-    page.metadata.source_pdf.is_some() && page.image.is_none()
+    state
+        .pages
+        .current()
+        .pdf()
+        .is_some_and(|pdf| pdf.raster.is_none())
 }
 
 pub(super) fn schedule(state: &mut FastFill) -> Task<Message> {
@@ -53,20 +54,24 @@ pub(super) fn schedule(state: &mut FastFill) -> Task<Message> {
         return Task::none();
     }
     let active = state.pages.current();
-    let main = waiting(state) && active.pdf_preview_error.is_none();
+    let main = active
+        .pdf()
+        .is_some_and(|pdf| pdf.raster.is_none() && pdf.error.is_none());
     let page = if main {
         Some(active)
     } else {
-        state.pages.iter().find(|p| {
-            p.metadata.source_pdf.is_some() && p.pdf_thumbnail.is_none()
-        })
+        state
+            .pages
+            .iter()
+            .find(|p| p.pdf().is_some_and(|pdf| pdf.thumbnail.is_none()))
     };
     let Some(page) = page else {
         return Task::none();
     };
-    let Some(source) = page.metadata.source_pdf else {
+    let Some(pdf) = page.pdf() else {
         return Task::none();
     };
+    let source = pdf.reference;
     let Some(bytes) = state.pages.pdf_sources.get(&source.document) else {
         return Task::none();
     };
@@ -120,26 +125,30 @@ pub(super) fn finish(
     let Some(page) = state.pages.by_id_mut(job.page) else {
         return;
     };
-    if page.metadata.source_pdf != Some(job.request.source)
-        || page.annotations.page_context() != job.context
-    {
+    if page.annotations.page_context() != job.context {
         return;
     }
+    let Some(pdf) = page
+        .pdf_mut()
+        .filter(|pdf| pdf.reference == job.request.source)
+    else {
+        return;
+    };
     match result {
         Ok(preview) => {
-            page.pdf_thumbnail = Some(Ok(preview.thumbnail.clone()));
+            pdf.thumbnail = Some(Ok(preview.thumbnail.clone()));
             if active && job.request.main {
-                page.image.clone_from(&preview.image);
-                page.pdf_preview_error = None;
+                pdf.raster.clone_from(&preview.raster);
+                pdf.error = None;
             }
         }
         Err(error) => {
             if job.request.main {
                 if active {
-                    page.pdf_preview_error = Some(error.clone());
+                    pdf.error = Some(error.clone());
                 }
             } else {
-                page.pdf_thumbnail = Some(Err(error.clone()));
+                pdf.thumbnail = Some(Err(error.clone()));
             }
         }
     }
@@ -187,19 +196,12 @@ fn build(request: &Request) -> Result<Ready, String> {
         rgba_handle(image::imageops::thumbnail(shown, width, height));
     #[allow(clippy::cast_precision_loss)]
     let size = Size::new(shown.width() as f32, shown.height() as f32);
-    let image = request.main.then(|| ImportedImage {
-        handle: rgba_handle(source),
-        display: corrected.map(rgba_handle),
-        name: format!("PDF page {}", request.source.page_index + 1),
+    let raster = request.main.then(|| PdfRaster {
+        original: rgba_handle(source),
+        corrected: corrected.map(rgba_handle),
         size,
-        info: ImageInfo {
-            width: dimensions.0,
-            height: dimensions.1,
-            format: ImageFormatKind::Png,
-        },
-        directory: None,
     });
-    Ok(Ready { image, thumbnail })
+    Ok(Ready { raster, thumbnail })
 }
 
 fn rgba_handle(pixels: RgbaImage) -> Handle {

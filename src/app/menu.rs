@@ -163,14 +163,12 @@ fn items(
                     Message::ExportPdfLossless,
                 ),
             ]);
-            if super::palette::can_open(state) {
+            if super::controller::can_open_panel(state) {
                 items.push((
                     "Commands",
                     Glyph::Search,
                     Message::Palette(super::palette::Event::Toggle),
                 ));
-            }
-            if super::help::can_open(state) {
                 items.push(("Shortcuts", Glyph::Help, Message::ShowShortcuts));
             }
             items

@@ -98,10 +98,6 @@ pub(super) fn resize(
     None
 }
 
-fn available(state: &FastFill) -> bool {
-    super::project_view::enabled(state) && super::help::can_open(state)
-}
-
 pub(super) fn consume_shortcut(
     state: &mut FastFill,
     shortcut: &Message,
@@ -132,7 +128,7 @@ pub(super) fn update(
 ) -> Option<Task<Message>> {
     match message {
         Message::Phone(Event::Show(sheet)) => {
-            if !available(state) {
+            if !controller::can_open_panel(state) {
                 return Some(Task::none());
             }
             state.open_menu = None;
@@ -162,14 +158,14 @@ pub(super) fn update(
             close(state);
             Some(super::text_controls::resume_text(state))
         }
-        Message::Phone(Event::Choose(command)) => {
-            Some(if state.phone.is_open() && available(state) {
+        Message::Phone(Event::Choose(command)) => Some(
+            if state.phone.is_open() && controller::can_open_panel(state) {
                 close(state);
                 controller::update(state, *command.clone())
             } else {
                 Task::none()
-            })
-        }
+            },
+        ),
         Message::AskDeleteAll
         | Message::NewProject
         | Message::OpenProject
@@ -254,7 +250,7 @@ pub(super) fn view(state: &FastFill, window: Size) -> Element<'_, Message> {
 }
 
 fn header(state: &FastFill, window: Size) -> Element<'static, Message> {
-    let enabled = available(state);
+    let enabled = controller::can_open_panel(state);
     let pages = button(
         text(format!(
             "Pages {}/{}",
@@ -300,7 +296,7 @@ fn header(state: &FastFill, window: Size) -> Element<'static, Message> {
 }
 
 fn dock(state: &FastFill) -> Element<'static, Message> {
-    let enabled = available(state);
+    let enabled = controller::can_open_panel(state);
     let selected = state.annotations().tool();
     let tool = |tool: Tool, label: &'static str| {
         labeled_tool(
@@ -510,7 +506,7 @@ fn page_actions(state: &FastFill, adding: bool) -> Element<'static, Message> {
             action(
                 "Edit page",
                 Message::PageEdit(super::page_edit::Event::Begin),
-                state.image().is_some()
+                state.pages.current().original().is_some()
             ),
             action("Replace image", Message::AskReplacePage, true),
             action("Move earlier", Message::MovePageLeft, active > 0),

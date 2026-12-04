@@ -1,7 +1,7 @@
 //! Transactional PDF import: prepare in a worker, install the entire batch.
 
 use super::project::Operation;
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use fastfill::pdf_import::{
     MAX_PDF_BYTES, PdfStage, inspect_previews, validate_pdf_length,
 };
@@ -104,12 +104,7 @@ fn canceling(state: &FastFill) -> bool {
 }
 
 fn begin(state: &mut FastFill) -> Task<Message> {
-    if !state.project.is_idle()
-        || state.image_picker != ImagePicker::Idle
-        || state.confirm_delete_all
-        || state.confirm_delete_page
-        || state.dragged_page.is_some()
-    {
+    if !super::project_view::enabled(state) {
         return Task::none();
     }
     state.accept_text();

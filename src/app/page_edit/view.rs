@@ -239,7 +239,7 @@ fn image_canvas(state: &FastFill) -> Element<'_, Message> {
         mode: draft.viewer.mode,
         view: draft.viewer.current(),
         rotation: turns,
-        rectangular: page.metadata.source_pdf.is_some()
+        rectangular: page.pdf().is_some()
             && draft.settings.crop.is_axis_aligned(),
     };
     iced::widget::stack![
@@ -291,7 +291,7 @@ fn status<'a>(
                 "Corner hints unavailable; manual dragging still works."
             } else if state.modifiers.square {
                 "Ctrl: snap to nearby corners. Release Ctrl for free dragging."
-            } else if state.pages.current().metadata.source_pdf.is_some()
+            } else if state.pages.current().pdf().is_some()
                 && draft.settings.crop.is_axis_aligned()
             {
                 "Drag a corner to crop the PDF. Hold Ctrl to snap."

@@ -3,8 +3,7 @@
 mod commands;
 mod view;
 
-use super::{FastFill, Message, TEXT_EDITOR_ID};
-use fastfill::annotations::DragModifiers;
+use super::{FastFill, Message};
 use fastfill::geometry::Rect as PageRect;
 use iced::{Task, keyboard};
 
@@ -31,10 +30,6 @@ pub(crate) enum Event {
     Move(i8),
     Run(PageRect),
     Choose(Command, PageRect),
-}
-
-pub(super) fn can_open(state: &FastFill) -> bool {
-    super::help::can_open(state) && !state.palette.open
 }
 
 pub(super) fn shortcut(
@@ -66,7 +61,7 @@ pub(super) fn update(
         if state.palette.open {
             return Some(close(state));
         }
-        if can_open(state) {
+        if super::controller::can_open_panel(state) {
             state.open_menu = None;
             state.palette.open = true;
             state.palette.query.clear();
@@ -116,25 +111,10 @@ pub(super) fn update(
         Message::Palette(Event::Choose(command, viewport)) => {
             choose(state, Some(*command), *viewport)
         }
-        Message::ModifiersChanged(modifiers) => {
-            state.modifiers = *modifiers;
-            Task::none()
-        }
-        Message::FocusLost => {
-            state.modifiers = DragModifiers::default();
-            Task::none()
-        }
         Message::CloseRequested(_) => {
             state.palette.open = false;
             return None;
         }
-        Message::ViewportResized => Task::none(),
-        #[cfg(not(target_arch = "wasm32"))]
-        Message::Recovery(_) => return None,
-        Message::SmartSnap(super::snap::Event::Ready(..))
-        | Message::PageEdit(super::page_edit::Event::Ready(..)) => return None,
-        #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]
-        Message::Camera(super::camera::Event::Framed(..)) => return None,
         _ => Task::none(),
     };
     Some(task)
@@ -158,15 +138,7 @@ fn choose(
 fn close(state: &mut FastFill) -> Task<Message> {
     state.palette.open = false;
     state.input_epoch = state.input_epoch.wrapping_add(1);
-    if state.font_size_input.is_some() {
-        iced::widget::operation::focus("font-size-input")
-    } else if state.stroke_width_input.is_some() {
-        iced::widget::operation::focus("stroke-width-input")
-    } else if state.annotations().has_text_edit() {
-        iced::widget::operation::focus(TEXT_EDITOR_ID)
-    } else {
-        Task::none()
-    }
+    super::controller::restore_inline_focus(state)
 }
 
 fn first_available(state: &FastFill) -> Option<usize> {

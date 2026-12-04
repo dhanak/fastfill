@@ -128,7 +128,7 @@ fn distinct_sources_stage_each_correction_without_changing_saved_pixels() {
     }
     let pages = Pages::from_opened(&opened).unwrap();
     for page in pages.iter() {
-        let image = page.image.as_ref().unwrap();
+        let image = page.image().unwrap();
         assert_eq!(page.size.width, 612.0);
         assert!(
             (page.size.height - 612.0 * image.size.height / image.size.width)
@@ -227,22 +227,23 @@ fn corrected_pdf_uses_the_display_aspect_and_background_pixels() {
     let pdf = iced::futures::executor::block_on(export_pdf(
         vec![ExportPage::new(
             page.size,
-            page.image
-                .as_ref()
-                .map(|image| image.display_handle().clone()),
+            page.display().cloned(),
             &page.annotations,
         )],
         true,
         async |_, _, _| true,
     ))
     .unwrap();
-    let parsed = hayro::hayro_syntax::Pdf::new(pdf.clone()).unwrap();
+    let parsed = fastfill::pdf_import::open_pdf(pdf).unwrap();
     let (width, height) = parsed.pages()[0].render_dimensions();
     assert!((width - page.size.width).abs() < 0.001);
     assert!((height - page.size.height).abs() < 0.001);
-    let result =
-        fastfill::pdf_import::import_pdf(pdf, 20, |_, _| true).unwrap();
-    let pixels = &result[0].pixels;
+    let pixels = fastfill::pdf_import::raster_pdf_page_for_export(
+        &parsed,
+        0,
+        PageCorrection::default(),
+    )
+    .unwrap();
     let center = pixels.get_pixel(pixels.width() / 2, pixels.height() / 2);
     // The cropped grayscale page must stay gray, not use the original RGB.
     assert_eq!(center[0], center[1]);

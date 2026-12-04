@@ -2,8 +2,9 @@
 
 use super::{
     Affine, DEFAULT_PDF_DPI, MAX_IMAGE_PIXELS, MINIMUM_PDF_DPI, Pdf, PdfData,
-    PdfImportError, PdfStage, RenderCache, error, fit_rasters, interpret_page,
-    open_pdf, page_geometry, raster_pixels, raster_size_at, report,
+    PdfImportError, PdfStage, RenderCache, error, fit_raster_sizes,
+    interpret_page, open_pdf, page_geometry, raster_pixels, raster_size_at,
+    report,
 };
 use crate::correction::{
     CorrectionError, PageCorrection, correct_image, corrected_dimensions,
@@ -38,22 +39,31 @@ pub async fn inspect_previews(
             "PDF has {count} pages; this project has room for {available}."
         )));
     }
+    let dimensions = pdf
+        .pages()
+        .iter()
+        .map(|page| {
+            let points = page_geometry(page)?;
+            let (sizes, _) =
+                fit_raster_sizes(&std::iter::once(points), MAX_IMAGE_PIXELS)
+                    .ok_or_else(|| {
+                        error("PDF page exceeds raster limits at 72 DPI.")
+                    })?;
+            Ok(fit_edge(sizes[0].0, sizes[0].1, PREVIEW_EDGE))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     report(&mut progress, 0, count, PdfStage::Ready).await?;
     let mut output = Vec::with_capacity(count);
-    for (index, page) in pdf.pages().iter().enumerate() {
+    for (index, (page, dimensions)) in
+        pdf.pages().iter().zip(dimensions).enumerate()
+    {
         report(&mut progress, index, count, PdfStage::Interpreting).await?;
-        let (width, height, _) = page_geometry(page)?;
-        let (sizes, _) =
-            fit_rasters(&[(width, height, 1.0)], MAX_IMAGE_PIXELS)?;
-        let (width, height, _) = sizes[0];
-        let dimensions = fit_edge(width, height, PREVIEW_EDGE);
         let thumbnail_size = thumbnail_dimensions(dimensions);
-        let context = || {
+        let mut context = catch_renderer(|| {
             let cache = RenderCache::new();
             let scale = scale_to(page, thumbnail_size);
             interpret_page(page, index, &cache, thumbnail_size, scale)
-        };
-        let mut context = catch_renderer(context)?;
+        })?;
         report(&mut progress, index, count, PdfStage::Rasterizing).await?;
         let thumbnail = catch_renderer(|| Ok(raster_pixels(&mut context)))?;
         output.push(PdfPreview {
@@ -113,7 +123,7 @@ pub fn raster_pdf_page_for_export(
         .pages()
         .get(index)
         .ok_or_else(|| error("PDF page is missing."))?;
-    let (width, height, _) = page_geometry(page)?;
+    let (width, height) = page_geometry(page)?;
     let dimensions = export_source_dimensions(width, height, correction)?;
     let pixels = raster_pdf_page(pdf, index, dimensions)?;
     if correction == PageCorrection::default() {

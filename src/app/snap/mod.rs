@@ -4,7 +4,7 @@
 mod tests;
 mod worker;
 
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use fastfill::annotations::{Pointer, Tool};
 use fastfill::form_snap::FormFeatures;
 use fastfill::geometry::{Point, Rect};
@@ -43,17 +43,14 @@ pub(super) fn supports(tool: Tool) -> bool {
 
 fn key(state: &FastFill) -> Option<ImageKey> {
     state
-        .image()
-        .map(|image| (state.project.header.id, image.display_handle().id()))
+        .pages
+        .current()
+        .display()
+        .map(|image| (state.project.header.id, image.id()))
 }
 
 fn available(state: &FastFill) -> bool {
-    state.project.is_idle()
-        && state.image_picker == ImagePicker::Idle
-        && !state.page_editor.is_open()
-        && !state.confirm_delete_all
-        && !state.confirm_delete_page
-        && state.dragged_page.is_none()
+    super::project_view::enabled(state) && !state.page_editor.is_open()
 }
 
 pub(super) fn can_toggle(state: &FastFill) -> bool {
@@ -97,11 +94,10 @@ pub(super) fn update(state: &mut FastFill, message: &Message) -> bool {
 
 fn live(state: &FastFill, key: ImageKey) -> bool {
     key.0 == state.project.header.id
-        && state.pages.iter().any(|page| {
-            page.image
-                .as_ref()
-                .is_some_and(|image| image.display_handle().id() == key.1)
-        })
+        && state
+            .pages
+            .iter()
+            .any(|page| page.display().is_some_and(|image| image.id() == key.1))
 }
 
 pub(super) fn synchronize(state: &mut FastFill) -> Task<Message> {
@@ -110,9 +106,7 @@ pub(super) fn synchronize(state: &mut FastFill) -> Task<Message> {
     state.smart_snap.cache.retain(|key, _| {
         key.0 == project
             && pages.iter().any(|page| {
-                page.image
-                    .as_ref()
-                    .is_some_and(|image| image.display_handle().id() == key.1)
+                page.display().is_some_and(|image| image.id() == key.1)
             })
     });
     if !state.smart_snap.enabled
@@ -128,7 +122,7 @@ pub(super) fn synchronize(state: &mut FastFill) -> Task<Message> {
     if state.smart_snap.cache.contains_key(&key) {
         return Task::none();
     }
-    let input = state.image().unwrap().display_handle().clone();
+    let input = state.pages.current().display().unwrap().clone();
     let id = state.project.request_id();
     state.smart_snap.running = Some(Job { id, key });
     Task::perform(worker::run(input), move |result| {

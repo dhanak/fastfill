@@ -234,7 +234,7 @@ fn canceled_thumbnail_renders_above_the_ui_without_a_duplicate_source() {
             let mut app = three_pages();
             app.page_scroll = 0.0;
             app.pages.select(0);
-            app.pages.current_mut().image.as_mut().unwrap().handle =
+            app.pages.current_mut().image_mut().unwrap().handle =
                 Handle::from_rgba(
                     300,
                     400,

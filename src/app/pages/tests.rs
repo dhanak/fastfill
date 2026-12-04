@@ -350,7 +350,7 @@ fn paste_over_archive_budget_keeps_editor_and_draft_in_sync() {
 
 fn annotated_image_page() -> FastFill {
     let mut state = annotated_page();
-    state.pages.current_mut().image = Some(test_image("one"));
+    state.pages.current_mut().source = PageSource::Image(test_image("one"));
     state
 }
 
@@ -388,7 +388,7 @@ fn project_pixel_limit_rejects_add_and_pdf_batch_without_changes() {
     large.info.height = 5_000;
     assert!(!pages.import_images(&vec![large.clone(); 5]));
     assert_eq!(pages.len(), 1);
-    assert!(pages.current().image.is_none());
+    assert!(matches!(pages.current().source, PageSource::Blank));
 
     for _ in 0..4 {
         assert!(pages.add_image(large.clone()));

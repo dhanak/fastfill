@@ -125,11 +125,14 @@ the manifest. PDF-backed pages save no PNG assets. Projects from the first
 schema-v3 iteration still open, with previews rendered from the PDF source. The
 app retains thumbnails up to 160 pixels on their longest edge and a single
 active PDF page preview. New canvas previews are capped at 2,048 pixels per
-edge. Correction history stores settings and geometry for PDF pages. On undo or
-redo the app regenerates the preview. Unchanged legacy annotation metadata
-survives a save. Unsupported font families and affine shear/scaling are rejected
-rather than silently distorted. Soft-wrap fitting hints load, but text editing
-uses natural width and explicit newlines.
+edge. The app distinguishes blank, image-backed and PDF-backed pages. PDF
+display pixels live in an evictable preview and never become image assets.
+Import prepares thumbnails and renders the selected page on demand. There is one
+PDF writer for export and its test fixtures. Correction history stores settings
+and geometry for PDF pages. On undo or redo the app regenerates the preview.
+Unchanged legacy annotation metadata survives a save. Unsupported font families
+and affine shear/scaling are rejected rather than silently distorted. Soft-wrap
+fitting hints load, but text editing uses natural width and explicit newlines.
 
 Native recovery uses the existing per-user FastFill paths on each platform. Set
 `FASTFILL_RECOVERY_DIR` to an absolute test directory to isolate recovery tests.

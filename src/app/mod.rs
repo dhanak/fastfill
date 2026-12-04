@@ -116,8 +116,9 @@ struct FastFill {
 }
 
 impl FastFill {
+    #[cfg(test)]
     fn image(&self) -> Option<&ImportedImage> {
-        self.pages.current().image.as_ref()
+        self.pages.current().image()
     }
 
     fn annotations(&self) -> &Annotations {

@@ -17,10 +17,8 @@ pub(super) struct Layout {
 }
 
 pub(super) fn page_size(page: &EditorPage) -> Size {
-    page.image.as_ref().map_or_else(
-        || Size::new(page.size.width, page.size.height),
-        |image| Size::new(image.size.width, image.size.height),
-    )
+    let size = page.display_size();
+    Size::new(size.width, size.height)
 }
 
 fn paper_size(size: Size, width: f32) -> Size {

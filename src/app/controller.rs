@@ -284,23 +284,22 @@ impl FastFill {
 }
 
 pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
-    if let Message::PdfPreviewReady(id, ref result) = message {
-        super::pdf_preview::finish(state, id, result);
-        return Task::batch([
-            super::pdf_preview::schedule(state),
-            super::snap::synchronize(state),
-        ]);
-    }
     if super::notice::update(state, &message) {
         return Task::none();
     }
-    if let Err(error) = state.pages.synchronize_storage(&state.project.header) {
-        state.status = error;
-        state.status_is_error = true;
-        super::notice::synchronize(state);
-        return Task::none();
-    }
-    let task = update_inner(state, message);
+    let task = if let Some(task) = worker_update(state, &message) {
+        task
+    } else {
+        if let Err(error) =
+            state.pages.synchronize_storage(&state.project.header)
+        {
+            state.status = error;
+            state.status_is_error = true;
+            super::notice::synchronize(state);
+            return Task::none();
+        }
+        update_inner(state, message)
+    };
     state.pages.prune_history();
     #[cfg(target_arch = "wasm32")]
     if state.browser_text.is_some() {
@@ -325,7 +324,65 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
         state.status_is_error = true;
     }
     super::notice::synchronize(state);
-    Task::batch([task, super::pdf_preview::schedule(state)])
+    Task::batch([
+        task,
+        super::pdf_preview::schedule(state),
+        super::snap::synchronize(state),
+    ])
+}
+
+fn worker_update(
+    state: &mut FastFill,
+    message: &Message,
+) -> Option<Task<Message>> {
+    match message {
+        Message::PdfPreviewReady(id, result) => {
+            super::pdf_preview::finish(state, *id, result);
+            Some(Task::none())
+        }
+        Message::SmartSnap(super::snap::Event::Ready(..)) => {
+            super::snap::update(state, message);
+            Some(Task::none())
+        }
+        Message::PageEdit(super::page_edit::Event::Ready(..)) => {
+            super::page_edit::update(state, message)
+        }
+        Message::ProjectOpened(..) | Message::ProjectSaved(..) => {
+            let task = super::project::update(state, message);
+            #[cfg(not(target_arch = "wasm32"))]
+            super::recovery::synchronize(state);
+            task
+        }
+        Message::ImagePicked(..) => super::pages::update(state, message),
+        Message::PdfImported(..)
+        | Message::PdfProgress(..)
+        | Message::PdfStage(..) => super::pdf::update(state, message),
+        Message::PdfExported(..) | Message::PdfExportProgress(..) => {
+            super::export::update(state, message)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Message::Recovery(_) => super::recovery::update(state, message),
+        #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]
+        Message::Camera(
+            super::camera::Event::Start(_)
+            | super::camera::Event::Discover(..)
+            | super::camera::Event::Devices(..)
+            | super::camera::Event::Modes(..)
+            | super::camera::Event::Frame(..)
+            | super::camera::Event::Uploaded(..)
+            | super::camera::Event::Framed(..)
+            | super::camera::Event::Prepared(..),
+        ) => super::camera::update(state, message),
+        #[cfg(target_arch = "wasm32")]
+        Message::BrowserCamera(super::web_camera::Event::Finished(..)) => {
+            super::web_camera::update(state, message)
+        }
+        #[cfg(target_arch = "wasm32")]
+        Message::BrowserClipboard(
+            event @ super::web_clipboard::Event::Finished { .. },
+        ) => Some(super::web_clipboard::update(state, event.clone())),
+        _ => None,
+    }
 }
 
 fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
@@ -384,10 +441,7 @@ fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
     if let Some(task) = super::phone::update(state, &message) {
         return task;
     }
-    if let Some(task) = super::project::rename_update(state, &message) {
-        return task;
-    }
-    if let Some(task) = super::palette::update(state, &message) {
+    if let Some(task) = foreground_panel(state, &message) {
         return task;
     }
     let message = match message {
@@ -409,9 +463,6 @@ fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
         }
         other => other,
     };
-    if let Some(task) = super::help::update(state, &message) {
-        return task;
-    }
     #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]
     if let Some(task) = super::camera::update(state, &message) {
         return task;
@@ -421,16 +472,78 @@ fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
         return task;
     }
     if super::snap::update(state, &message) {
-        return super::snap::synchronize(state);
+        return Task::none();
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(task) = super::recovery::update(state, &message) {
-        return Task::batch([task, super::snap::synchronize(state)]);
+        return task;
     }
     let task = update_editor(state, message);
     #[cfg(not(target_arch = "wasm32"))]
     super::recovery::synchronize(state);
-    Task::batch([task, super::snap::synchronize(state)])
+    task
+}
+
+pub(super) fn can_open_panel(state: &FastFill) -> bool {
+    #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]
+    if state.camera.is_open() {
+        return false;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if state.browser_camera.is_some() {
+        return false;
+    }
+    super::project_view::enabled(state)
+        && !state.show_shortcuts
+        && !state.palette.open
+        && !state.page_editor.is_open()
+        && state.annotations().active_pointer().is_none()
+}
+
+// These panels are exclusive. Worker messages already reached their owners.
+type PanelHandler = fn(&mut FastFill, &Message) -> Option<Task<Message>>;
+
+fn foreground_panel(
+    state: &mut FastFill,
+    message: &Message,
+) -> Option<Task<Message>> {
+    let active: Option<PanelHandler> = if state.project.name_draft.is_some() {
+        Some(super::project::rename_update)
+    } else if state.palette.open {
+        Some(super::palette::update)
+    } else if state.show_shortcuts {
+        Some(super::help::update)
+    } else {
+        None
+    };
+    if let Some(active) = active {
+        match message {
+            Message::FocusLost => state.modifiers = DragModifiers::default(),
+            Message::ModifiersChanged(modifiers) => {
+                state.modifiers = *modifiers;
+            }
+            _ => return active(state, message),
+        }
+        return Some(Task::none());
+    }
+    match message {
+        Message::RenameProject(_) => {
+            super::project::rename_update(state, message)
+        }
+        Message::Palette(_) => super::palette::update(state, message),
+        Message::ShowShortcuts => super::help::update(state, message),
+        _ => None,
+    }
+}
+
+pub(super) fn restore_inline_focus(state: &FastFill) -> Task<Message> {
+    if state.font_size_input.is_some() {
+        iced::widget::operation::focus("font-size-input")
+    } else if state.stroke_width_input.is_some() {
+        iced::widget::operation::focus("stroke-width-input")
+    } else {
+        super::text_controls::resume_text(state)
+    }
 }
 
 fn update_editor(state: &mut FastFill, message: Message) -> Task<Message> {
@@ -683,8 +796,7 @@ fn handle_navigation(state: &mut FastFill, message: &Message) -> bool {
         Message::OneToOne(viewport) => {
             state.accept_text();
             state.cancel_interaction();
-            let pixels =
-                state.image().map_or(page_size(state), |image| image.size);
+            let pixels = state.pages.current().display_size();
             state.navigation.one_to_one(pixels, *viewport);
         }
         Message::Pan(delta) => {

@@ -7,7 +7,7 @@ pub(crate) mod viewer;
 
 pub(super) use view::{view, warning};
 
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use fastfill::correction::{PageCorrection, corrected_dimensions};
 use fastfill::project::{CropQuad, NormalizedPoint, PageFilterMode};
 use iced::Task;
@@ -130,12 +130,8 @@ pub(super) fn begin(
     crop: Option<CropQuad>,
 ) -> Task<Message> {
     if state.page_editor.is_open()
-        || !state.project.is_idle()
-        || state.image_picker != ImagePicker::Idle
-        || state.image().is_none()
-        || state.confirm_delete_all
-        || state.confirm_delete_page
-        || state.dragged_page.is_some()
+        || !super::project_view::enabled(state)
+        || state.pages.current().original().is_none()
     {
         return Task::none();
     }
@@ -205,7 +201,7 @@ fn edit(state: &mut FastFill, event: &Event) -> Task<Message> {
         Event::Brightness(value) => settings.brightness = *value,
         Event::Contrast(value) => settings.filter.contrast = *value,
         Event::Corner(index, point) => {
-            let rectangular = metadata.source_pdf.is_some()
+            let rectangular = state.pages.current().pdf().is_some()
                 && settings.crop.is_axis_aligned();
             let Some(crop) =
                 drag_corner(settings.crop, *index, *point, rectangular)
@@ -319,7 +315,14 @@ fn schedule(state: &mut FastFill) -> Task<Message> {
     } else if let Some(original) = &draft.original {
         Input::Decoded(original.clone())
     } else {
-        Input::Image(state.image().expect("page has an image").handle.clone())
+        Input::Image(
+            state
+                .pages
+                .current()
+                .original()
+                .expect("page has a source raster")
+                .clone(),
+        )
     };
     let job = Job {
         id: state.project.request_id(),

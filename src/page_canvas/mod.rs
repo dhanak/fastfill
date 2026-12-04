@@ -1,8 +1,8 @@
 use crate::appearance::PAGE_MARGIN;
-use crate::picker::ImportedImage;
 use fastfill::annotations::{AnnotationRef, Annotations, DragModifiers};
 use fastfill::geometry::{Navigation, Rect as PageRect, Size as PageSize};
 use fastfill::interaction::TouchNavigation;
+use iced::widget::image::Handle;
 use iced::{Point, mouse};
 
 pub(crate) mod export;
@@ -19,7 +19,7 @@ use selection::{
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageCanvas<'a> {
-    pub(crate) image: Option<&'a ImportedImage>,
+    pub(crate) image: Option<&'a Handle>,
     pub(crate) navigation: Navigation,
     pub(crate) page_size: PageSize,
     pub(crate) annotations: &'a Annotations,

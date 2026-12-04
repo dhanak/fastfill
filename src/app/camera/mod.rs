@@ -8,7 +8,7 @@ mod overlay;
 mod view;
 mod worker;
 
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use crate::picker::ImportedImage;
 use fastfill::camera::{Spec, catalog::Device};
 use fastfill::document_detection::DocumentDetection;
@@ -102,12 +102,8 @@ impl CameraScreen {
 
 pub(super) fn can_open(state: &FastFill) -> bool {
     !state.camera.is_open()
-        && state.project.is_idle()
-        && state.image_picker == ImagePicker::Idle
+        && super::project_view::enabled(state)
         && !state.page_editor.is_open()
-        && !state.confirm_delete_all
-        && !state.confirm_delete_page
-        && state.dragged_page.is_none()
         && state.pages.can_add()
 }
 
@@ -127,10 +123,6 @@ pub(super) fn update(
     if matches!(message, Message::CloseRequested(_)) {
         state.camera.draft = None;
         // Continue through normal unsaved-project/close handling.
-        return None;
-    }
-    // Recovery completion still owns its unchanged document snapshot.
-    if matches!(message, Message::Recovery(_)) {
         return None;
     }
     if let Message::Camera(event) = message

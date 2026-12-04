@@ -221,7 +221,7 @@ impl canvas::Program<Message> for PageCanvas<'_> {
         if let Some(image) = self.image {
             frame.draw_image(
                 Rectangle::new(Point::new(page.x, page.y), size),
-                image.display_handle(),
+                image,
             );
         }
         vec![frame.into_geometry()]

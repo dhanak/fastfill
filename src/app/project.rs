@@ -2,7 +2,7 @@
 
 use super::pages::Pages;
 use super::project_io::{OpenedProject, SaveReceipt, SaveSnapshot};
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use fastfill::project::{Project, encode_editor_page};
 use iced::Task;
 use std::path::PathBuf;
@@ -190,11 +190,7 @@ pub(super) fn rename_update(
     message: &Message,
 ) -> Option<Task<Message>> {
     if let Message::RenameProject(viewport) = message {
-        if !super::project_view::enabled(state)
-            || state.page_editor.is_open()
-            || state.show_shortcuts
-            || state.palette.open
-        {
+        if !super::controller::can_open_panel(state) {
             return Some(Task::none());
         }
         state.accept_text();
@@ -235,20 +231,10 @@ pub(super) fn rename_update(
         | Message::ModalBackdrop => {
             close_name(state);
         }
-        Message::ModifiersChanged(modifiers) => state.modifiers = *modifiers,
-        Message::FocusLost => {
-            state.modifiers = super::DragModifiers::default();
-        }
         Message::CloseRequested(_) => {
             close_name(state);
             return None;
         }
-        Message::SmartSnap(super::snap::Event::Ready(..))
-        | Message::PageEdit(super::page_edit::Event::Ready(..)) => {
-            return None;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        Message::Recovery(_) => return None,
         _ => {}
     }
     Some(Task::none())
@@ -321,13 +307,7 @@ impl FastFill {
             images: self
                 .pages
                 .iter()
-                .map(|page| {
-                    if page.metadata.source_pdf.is_some() {
-                        None
-                    } else {
-                        page.image.as_ref().map(|image| image.handle.clone())
-                    }
-                })
+                .map(|page| page.image().map(|image| image.handle.clone()))
                 .collect(),
         })
     }
@@ -610,11 +590,7 @@ pub(super) fn update(
         | Message::SaveBeforeLeave => return Some(Task::none()),
         _ => return None,
     };
-    if state.image_picker != ImagePicker::Idle
-        || state.confirm_delete_all
-        || state.confirm_delete_page
-        || state.dragged_page.is_some()
-    {
+    if !super::project_view::enabled(state) {
         return Some(Task::none());
     }
     Some(if let Some(action) = action {

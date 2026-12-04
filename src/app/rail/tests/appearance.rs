@@ -187,13 +187,13 @@ fn thumbnail_cards_show_annotations_but_ignore_asset_names() {
                     mouse::Cursor::Unavailable,
                 )
             };
-            app.pages.current_mut().image.as_mut().unwrap().name =
+            app.pages.current_mut().image_mut().unwrap().name =
                 "sample.png".into();
             app.annotations_mut().delete_all();
             app.annotations_mut()
                 .set_tool(fastfill::annotations::Tool::Rectangle);
             let before = render(&app);
-            app.pages.current_mut().image.as_mut().unwrap().name =
+            app.pages.current_mut().image_mut().unwrap().name =
                 app.pages.current().metadata.id.to_string();
             app.annotations_mut().begin(
                 fastfill::annotations::Pointer::Mouse,

@@ -176,9 +176,6 @@ fn focus_resize_and_worker_completions_do_not_accept_or_cancel_text() {
             Err("obsolete".into()),
         )),
     ] {
-        if matches!(message, Message::SmartSnap(_) | Message::PageEdit(_)) {
-            assert!(super::update(&mut state, &message).is_none());
-        }
         let _ = update(&mut state, message);
         assert!(state.show_shortcuts);
         assert_eq!(state.annotations().text_preview().unwrap(), preview);

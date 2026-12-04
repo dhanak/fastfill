@@ -1,6 +1,6 @@
 //! Accepted page versions share annotation history through opaque context keys.
 
-use super::EditorPage;
+use super::{EditorPage, PageSource};
 use fastfill::correction::{PageCorrection, PageMapping, corrected_dimensions};
 use fastfill::geometry::Size;
 use fastfill::project::{
@@ -68,12 +68,8 @@ impl EditorPage {
         PageVersion::new(
             self.metadata.clone(),
             self.size,
-            if self.metadata.source_pdf.is_some() {
-                None
-            } else {
-                self.image.as_ref().and_then(|image| image.display.clone())
-            },
-            self.image.as_ref().map_or(self.size, |image| image.size),
+            self.image().and_then(|image| image.display.clone()),
+            self.display_size(),
         )
     }
 
@@ -108,7 +104,7 @@ impl EditorPage {
             correction,
         )
         .map_err(|error| error.to_string())?;
-        let pdf = self.metadata.source_pdf.is_some();
+        let pdf = self.pdf().is_some();
         let (turns, stroke_scale) = if pdf {
             let (old_width, _) = corrected_dimensions(
                 source_width,
@@ -175,22 +171,26 @@ impl EditorPage {
             .ok_or("Page history is unavailable; current page kept.")?;
         self.metadata.clone_from(&version.metadata);
         self.size = version.size;
-        if self.metadata.source_pdf.is_some() {
-            // The PDF is the source for every history step. Regenerate its
-            // page after undo/redo instead of retaining full raster versions.
-            self.pdf_thumbnail = None;
-            self.pdf_preview_error = None;
-            if let Some(preview) = preview
-                && let Some(image) = &mut self.image
-            {
-                image.display = Some(preview);
-                image.size = version.pixels;
-            } else {
-                self.image = None;
+        match &mut self.source {
+            PageSource::Pdf(pdf) => {
+                // Regenerate PDF display after undo/redo, instead of keeping
+                // historical rasters alongside the original PDF.
+                pdf.thumbnail = None;
+                pdf.error = None;
+                if let Some(preview) = preview
+                    && let Some(raster) = &mut pdf.raster
+                {
+                    raster.corrected = Some(preview);
+                    raster.size = version.pixels;
+                } else {
+                    pdf.raster = None;
+                }
             }
-        } else if let Some(image) = &mut self.image {
-            image.display.clone_from(&version.display);
-            image.size = version.pixels;
+            PageSource::Image(image) => {
+                image.display.clone_from(&version.display);
+                image.size = version.pixels;
+            }
+            PageSource::Blank => {}
         }
         Ok(())
     }

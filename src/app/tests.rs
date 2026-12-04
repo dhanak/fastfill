@@ -1370,22 +1370,23 @@ pub(super) fn rendered_page() -> FastFill {
     let mut state = FastFill::default();
     // Renderer fixtures use one page unit per viewport pixel for exact checks.
     state.pages.current_mut().size = PageSize::new(600.0, 600.0);
-    state.pages.current_mut().image = Some(ImportedImage {
-        handle: Handle::from_rgba(
-            600,
-            600,
-            [240, 230, 210, 255].repeat(600 * 600),
-        ),
-        name: "paper.png".into(),
-        display: None,
-        size: PageSize::new(600.0, 600.0),
-        info: fastfill::image_input::ImageInfo {
-            width: 600,
-            height: 600,
-            format: fastfill::image_input::ImageFormatKind::Png,
-        },
-        directory: None,
-    });
+    state.pages.current_mut().source =
+        super::pages::PageSource::Image(ImportedImage {
+            handle: Handle::from_rgba(
+                600,
+                600,
+                [240, 230, 210, 255].repeat(600 * 600),
+            ),
+            name: "paper.png".into(),
+            display: None,
+            size: PageSize::new(600.0, 600.0),
+            info: fastfill::image_input::ImageInfo {
+                width: 600,
+                height: 600,
+                format: fastfill::image_input::ImageFormatKind::Png,
+            },
+            directory: None,
+        });
     state
 }
 
@@ -1961,7 +1962,7 @@ fn canvas_event(
     position: Point,
 ) -> Option<Message> {
     let page = PageCanvas {
-        image: state.image(),
+        image: state.pages.current().display(),
         navigation: state.navigation,
         page_size: page_size(state),
         annotations: state.annotations(),

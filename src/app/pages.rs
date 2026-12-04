@@ -23,13 +23,44 @@ mod correction;
 mod tests;
 
 #[derive(Debug)]
+pub(super) enum PageSource {
+    Blank,
+    Image(ImportedImage),
+    Pdf(PdfPage),
+}
+
+#[derive(Debug)]
+pub(super) struct PdfPage {
+    pub(super) reference: PdfPageSource,
+    pub(super) raster: Option<PdfRaster>,
+    pub(super) thumbnail: Option<Result<Handle, String>>,
+    pub(super) error: Option<String>,
+}
+
+impl PdfPage {
+    fn new(reference: PdfPageSource) -> Self {
+        Self {
+            reference,
+            raster: None,
+            thumbnail: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PdfRaster {
+    pub(super) original: Handle,
+    pub(super) corrected: Option<Handle>,
+    pub(super) size: Size,
+}
+
+#[derive(Debug)]
 pub(super) struct EditorPage {
-    pub(super) image: Option<ImportedImage>,
+    pub(super) source: PageSource,
     pub(super) annotations: Annotations,
     pub(super) metadata: ProjectPage,
     pub(super) size: Size,
-    pub(super) pdf_thumbnail: Option<Result<Handle, String>>,
-    pub(super) pdf_preview_error: Option<String>,
     versions: BTreeMap<u64, correction::PageVersion>,
     asset_bytes: std::cell::OnceCell<u64>,
 }
@@ -37,12 +68,10 @@ pub(super) struct EditorPage {
 impl Default for EditorPage {
     fn default() -> Self {
         Self {
-            image: None,
+            source: PageSource::Blank,
             annotations: Annotations::default(),
             metadata: page_metadata(794, 1_123, "png"),
             size: super::DEFAULT_PAGE,
-            pdf_thumbnail: None,
-            pdf_preview_error: None,
             versions: BTreeMap::new(),
             asset_bytes: std::cell::OnceCell::new(),
         }
@@ -59,23 +88,21 @@ impl EditorPage {
             page_metadata(image.info.width, image.info.height, extension);
         let size = editor_page_size(&metadata).expect("validated image size");
         Self {
-            image: Some(image),
+            source: PageSource::Image(image),
             annotations: Annotations::default(),
             metadata,
             size,
-            pdf_thumbnail: None,
-            pdf_preview_error: None,
             versions: BTreeMap::new(),
             asset_bytes: std::cell::OnceCell::new(),
         }
     }
 
     fn encoded_bytes(&self) -> u64 {
-        if self.metadata.source_pdf.is_some() {
+        if self.pdf().is_some() {
             return 0;
         }
         *self.asset_bytes.get_or_init(|| {
-            if let Some(image) = &self.image
+            if let Some(image) = self.image()
                 && let iced::widget::image::Handle::Bytes(_, bytes) =
                     &image.handle
             {
@@ -83,22 +110,79 @@ impl EditorPage {
             }
             super::project_io::encode_page_image(
                 &self.metadata,
-                self.image.as_ref().map(|image| &image.handle),
+                self.image().map(|image| &image.handle),
             )
             .map_or(u64::MAX, |bytes| bytes.len() as u64)
         })
     }
 
     pub(super) fn has_source(&self) -> bool {
-        self.metadata.source_pdf.is_some() || self.image.is_some()
+        !matches!(self.source, PageSource::Blank)
+    }
+
+    pub(super) fn image(&self) -> Option<&ImportedImage> {
+        match &self.source {
+            PageSource::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn image_mut(&mut self) -> Option<&mut ImportedImage> {
+        match &mut self.source {
+            PageSource::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    pub(super) fn pdf(&self) -> Option<&PdfPage> {
+        match &self.source {
+            PageSource::Pdf(pdf) => Some(pdf),
+            _ => None,
+        }
+    }
+
+    pub(super) fn pdf_mut(&mut self) -> Option<&mut PdfPage> {
+        match &mut self.source {
+            PageSource::Pdf(pdf) => Some(pdf),
+            _ => None,
+        }
+    }
+
+    pub(super) fn original(&self) -> Option<&Handle> {
+        match &self.source {
+            PageSource::Blank => None,
+            PageSource::Image(image) => Some(&image.handle),
+            PageSource::Pdf(pdf) => {
+                pdf.raster.as_ref().map(|raster| &raster.original)
+            }
+        }
+    }
+
+    pub(super) fn display(&self) -> Option<&Handle> {
+        match &self.source {
+            PageSource::Blank => None,
+            PageSource::Image(image) => Some(image.display_handle()),
+            PageSource::Pdf(pdf) => pdf.raster.as_ref().map(|raster| {
+                raster.corrected.as_ref().unwrap_or(&raster.original)
+            }),
+        }
+    }
+
+    pub(super) fn display_size(&self) -> Size {
+        match &self.source {
+            PageSource::Blank => self.size,
+            PageSource::Image(image) => image.size,
+            PageSource::Pdf(pdf) => {
+                pdf.raster.as_ref().map_or(self.size, |raster| raster.size)
+            }
+        }
     }
 
     pub(super) fn thumbnail(&self) -> Option<&Handle> {
-        if let Some(Ok(thumbnail)) = &self.pdf_thumbnail {
-            Some(thumbnail)
-        } else {
-            self.image.as_ref().map(ImportedImage::display_handle)
-        }
+        self.pdf()
+            .and_then(|pdf| pdf.thumbnail.as_ref()?.as_ref().ok())
+            .or_else(|| self.display())
     }
 }
 
@@ -197,15 +281,20 @@ impl Pages {
             .iter()
             .zip(&opened.images)
             .map(|(metadata, image)| {
+                let source = if let Some(reference) = metadata.source_pdf {
+                    PageSource::Pdf(PdfPage::new(reference))
+                } else {
+                    PageSource::Image(
+                        image.clone().ok_or("Page image is missing.")?,
+                    )
+                };
                 Ok(EditorPage {
-                    image: image.clone(),
+                    source,
                     annotations: decode_editor_page(metadata)
                         .map_err(|error| error.to_string())?,
                     size: editor_page_size(metadata)
                         .map_err(|error| error.to_string())?,
                     metadata: metadata.clone(),
-                    pdf_thumbnail: None,
-                    pdf_preview_error: None,
                     versions: BTreeMap::new(),
                     asset_bytes: std::cell::OnceCell::new(),
                 })
@@ -245,11 +334,7 @@ impl Pages {
 
     pub(super) fn can_add(&self) -> bool {
         self.items.len() < MAXIMUM_PAGES
-            && self
-                .items
-                .iter()
-                .filter(|p| p.metadata.source_pdf.is_none())
-                .count()
+            && self.items.iter().filter(|p| p.pdf().is_none()).count()
                 < MAXIMUM_RASTER_PAGES
     }
 
@@ -268,7 +353,7 @@ impl Pages {
             .iter()
             .enumerate()
             .filter(|(index, _)| !excluding_current || *index != self.active)
-            .filter(|(_, page)| page.metadata.source_pdf.is_none())
+            .filter(|(_, page)| page.pdf().is_none())
             .fold((0, 0), |(source, display), (_, page)| {
                 let metadata = &page.metadata;
                 let width = u32::try_from(metadata.source_pixel_width).unwrap();
@@ -289,7 +374,7 @@ impl Pages {
     ) -> Result<(), &'static str> {
         let added = pages
             .iter()
-            .filter(|page| page.metadata.source_pdf.is_none())
+            .filter(|page| page.pdf().is_none())
             .map(|page| {
                 u64::try_from(page.metadata.source_pixel_width).unwrap()
                     * u64::try_from(page.metadata.source_pixel_height).unwrap()
@@ -309,7 +394,7 @@ impl Pages {
         let mut counted_pdfs = BTreeSet::new();
         let mut raster_pages = 0;
         for page in kept.chain(pages) {
-            if page.metadata.source_pdf.is_none() {
+            if page.pdf().is_none() {
                 raster_pages += 1;
             }
             let bytes = if page.annotations.reserved_storage_bytes() == 0 {
@@ -322,7 +407,7 @@ impl Pages {
             // Reserve one comma per page, including the first, conservatively.
             manifest = manifest.saturating_add(bytes + 1);
             assets = assets.saturating_add(page.encoded_bytes());
-            if let Some(source) = page.metadata.source_pdf
+            if let Some(source) = page.pdf().map(|pdf| pdf.reference)
                 && counted_pdfs.insert(source.document)
                 && let Some(bytes) = self.pdf_sources.get(&source.document)
             {
@@ -431,7 +516,7 @@ impl Pages {
     }
 
     pub(super) fn fits_correction(&self, width: u32, height: u32) -> bool {
-        if self.current().metadata.source_pdf.is_some() {
+        if self.current().pdf().is_some() {
             return true;
         }
         let (_, display) = self.pixel_totals(true);
@@ -459,16 +544,20 @@ impl Pages {
             .map(|(page_index, preview)| {
                 let (width, height) = preview.dimensions;
                 let mut metadata = page_metadata(width, height, "png");
-                metadata.source_pdf = Some(PdfPageSource {
+                let reference = PdfPageSource {
                     document,
                     page_index,
-                });
+                };
+                metadata.source_pdf = Some(reference);
                 let size = editor_page_size(&metadata)
                     .expect("validated PDF preview dimensions");
                 EditorPage {
                     metadata,
                     size,
-                    pdf_thumbnail: Some(Ok(preview.thumbnail.clone())),
+                    source: PageSource::Pdf(PdfPage {
+                        thumbnail: Some(Ok(preview.thumbnail.clone())),
+                        ..PdfPage::new(reference)
+                    }),
                     ..EditorPage::default()
                 }
             })
@@ -557,14 +646,16 @@ impl Pages {
         let settings = self.current().annotations.settings();
         self.evict_pdf_image();
         self.active = index;
-        self.current_mut().pdf_preview_error = None;
+        if let Some(pdf) = self.current_mut().pdf_mut() {
+            pdf.error = None;
+        }
         self.current_mut().annotations.apply_settings(&settings);
         true
     }
 
     fn evict_pdf_image(&mut self) {
-        if self.current().metadata.source_pdf.is_some() {
-            self.current_mut().image = None;
+        if let Some(pdf) = self.current_mut().pdf_mut() {
+            pdf.raster = None;
         }
     }
 
@@ -593,7 +684,7 @@ impl Pages {
     fn prune_pdf_sources(&mut self) {
         self.pdf_sources.retain(|id, _| {
             self.items.iter().any(|page| {
-                page.metadata.source_pdf.is_some_and(|s| s.document == *id)
+                page.pdf().is_some_and(|pdf| pdf.reference.document == *id)
             })
         });
     }
@@ -602,9 +693,7 @@ impl Pages {
     pub(super) fn names(&self) -> Vec<&str> {
         self.items
             .iter()
-            .filter_map(|page| {
-                page.image.as_ref().map(|image| image.name.as_str())
-            })
+            .filter_map(|page| page.image().map(|image| image.name.as_str()))
             .collect()
     }
 }

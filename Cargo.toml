@@ -9,11 +9,11 @@ publish = false
 default = ["gui", "native-camera"]
 gui = [
     "dep:iced", "dep:iced_runtime", "dep:rfd", "pdf-import", "pdf",
-    "krilla/raster-images", "dep:hayro-write",
+    "dep:hayro-write",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys",
 ]
 pdf-import = ["dep:hayro"]
-pdf = ["dep:krilla", "dep:pdf-writer"]
+pdf = ["dep:pdf-writer"]
 native-camera = [
     "dep:nokhwa", "dep:nokhwa-bindings-windows", "dep:rscam",
 ]
@@ -36,7 +36,6 @@ image = { version = "0.25.8", default-features = false, features = [
     "jpeg",
     "png",
 ] }
-krilla = { version = "0.8.2", default-features = false, optional = true }
 pdf-writer = { version = "0.15.0", optional = true }
 rfd = { version = "0.16.0", optional = true, features = [
     "file-handle-inner",

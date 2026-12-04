@@ -2,7 +2,7 @@
 
 use super::export_io::{ExportReceipt, pick_and_export};
 use super::project::Operation;
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use crate::page_canvas::export::{ExportPage, may_retain_cropped_content};
 use fastfill::correction::PageCorrection;
 use fastfill::pdf_import::PdfStage;
@@ -96,12 +96,7 @@ pub(super) fn update(
 }
 
 fn begin(state: &mut FastFill, lossless: bool) -> Task<Message> {
-    if !state.project.is_idle()
-        || state.image_picker != ImagePicker::Idle
-        || state.confirm_delete_all
-        || state.confirm_delete_page
-        || state.dragged_page.is_some()
-    {
+    if !super::project_view::enabled(state) {
         return Task::none();
     }
     state.accept_text();
@@ -109,8 +104,11 @@ fn begin(state: &mut FastFill, lossless: bool) -> Task<Message> {
     if !lossless
         && state.pages.iter().any(|page| {
             let correction = PageCorrection::from(&page.metadata);
-            page.metadata.source_pdf.is_some_and(|source| {
-                state.pages.pdf_sources.contains_key(&source.document)
+            page.pdf().is_some_and(|pdf| {
+                state
+                    .pages
+                    .pdf_sources
+                    .contains_key(&pdf.reference.document)
                     && may_retain_cropped_content(correction)
             })
         })
@@ -128,12 +126,10 @@ fn start(state: &mut FastFill, lossless: bool) -> Task<Message> {
         .map(|page| {
             let output = ExportPage::new(
                 page.size,
-                page.image
-                    .as_ref()
-                    .map(|image| image.display_handle().clone()),
+                page.image().map(|image| image.display_handle().clone()),
                 &page.annotations,
             );
-            if let Some(source) = page.metadata.source_pdf
+            if let Some(source) = page.pdf().map(|pdf| pdf.reference)
                 && let Some(bytes) =
                     state.pages.pdf_sources.get(&source.document)
             {

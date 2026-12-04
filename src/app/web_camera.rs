@@ -1,6 +1,6 @@
 //! Browser camera draft. Only a confirmed photo changes the project.
 
-use super::{FastFill, ImagePicker, Message};
+use super::{FastFill, Message};
 use crate::picker::ImportedImage;
 use fastfill::document_detection::{
     AutoCaptureGate, CaptureState, DetectionStabilizer, detect_document_preview,
@@ -145,14 +145,10 @@ pub(crate) enum Event {
 
 pub(super) fn can_open(state: &FastFill) -> bool {
     state.browser_camera.is_none()
-        && state.project.is_idle()
-        && state.image_picker == ImagePicker::Idle
+        && super::project_view::enabled(state)
         && !state.page_editor.is_open()
-        && !state.confirm_delete_all
-        && !state.confirm_delete_page
         && !state.show_shortcuts
         && !state.palette.open
-        && state.dragged_page.is_none()
         && state.pages.can_add()
 }
 

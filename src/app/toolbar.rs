@@ -1,6 +1,7 @@
 //! Editor controls and options; annotation behavior stays in the controller.
 
-use super::{FastFill, ImagePicker, Message};
+use super::project_view::enabled;
+use super::{FastFill, Message};
 use crate::appearance::{self, CONTROL_GAP, CONTROL_HEIGHT};
 use crate::appearance::{TOOLBAR_PADDING, TOOLBAR_ROW_HEIGHT};
 use crate::icons::{self, Glyph};
@@ -36,14 +37,6 @@ pub(super) fn workspace(
             .height(Fill)
             .into()
     }
-}
-
-fn enabled(state: &FastFill) -> bool {
-    state.project.is_idle()
-        && state.image_picker == ImagePicker::Idle
-        && !state.confirm_delete_all
-        && !state.confirm_delete_page
-        && state.dragged_page.is_none()
 }
 
 fn tools(state: &FastFill) -> Element<'_, Message> {

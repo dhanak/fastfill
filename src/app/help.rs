@@ -1,40 +1,19 @@
 //! Read-only shortcut reference; never owns document edits or history.
 
-use super::{FastFill, ImagePicker, Message, TEXT_EDITOR_ID};
+use super::{FastFill, Message};
 use crate::appearance::{self, action_button};
-use fastfill::annotations::DragModifiers;
 use iced::font;
 use iced::widget::{
     column, container, mouse_area, opaque, row, scrollable, table, text,
 };
 use iced::{Element, Fill, FillPortion, Font, Task};
 
-pub(super) fn can_open(state: &FastFill) -> bool {
-    #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]
-    if state.camera.is_open() {
-        return false;
-    }
-    #[cfg(target_arch = "wasm32")]
-    if state.browser_camera.is_some() {
-        return false;
-    }
-    !state.show_shortcuts
-        && !state.palette.open
-        && state.project.is_idle()
-        && state.image_picker == ImagePicker::Idle
-        && !state.page_editor.is_open()
-        && !state.confirm_delete_all
-        && !state.confirm_delete_page
-        && state.dragged_page.is_none()
-        && state.annotations().active_pointer().is_none()
-}
-
 pub(super) fn update(
     state: &mut FastFill,
     message: &Message,
 ) -> Option<Task<Message>> {
     if matches!(message, Message::ShowShortcuts) {
-        let task = if can_open(state) {
+        let task = if super::controller::can_open_panel(state) {
             state.show_shortcuts = true;
             state.input_epoch = state.input_epoch.wrapping_add(1);
             iced_runtime::task::widget(
@@ -52,32 +31,15 @@ pub(super) fn update(
         Message::HideShortcuts | Message::CancelInteraction => {
             state.show_shortcuts = false;
             state.input_epoch = state.input_epoch.wrapping_add(1);
-            return Some(if state.font_size_input.is_some() {
-                iced::widget::operation::focus("font-size-input")
-            } else if state.stroke_width_input.is_some() {
-                iced::widget::operation::focus("stroke-width-input")
-            } else if state.annotations().has_text_edit() {
-                iced::widget::operation::focus(TEXT_EDITOR_ID)
-            } else {
-                Task::none()
-            });
+            return Some(super::controller::restore_inline_focus(state));
         }
         Message::CloseRequested(_) => {
             state.show_shortcuts = false;
             return None; // Normal save/discard guards still own window close.
         }
-        Message::ModifiersChanged(modifiers) => state.modifiers = *modifiers,
-        Message::FocusLost => state.modifiers = DragModifiers::default(),
         Message::ViewportResized => {
             state.input_epoch = state.input_epoch.wrapping_add(1);
         }
-        // Let existing owners finish work; never strand their running jobs.
-        Message::SmartSnap(super::snap::Event::Ready(..))
-        | Message::PageEdit(super::page_edit::Event::Ready(..)) => return None,
-        #[cfg(not(target_arch = "wasm32"))]
-        Message::Recovery(_) => return None,
-        #[cfg(all(feature = "native-camera", not(target_arch = "wasm32")))]
-        Message::Camera(super::camera::Event::Framed(..)) => return None,
         _ => {} // Ignore every other queued background UI command.
     }
     Some(Task::none())

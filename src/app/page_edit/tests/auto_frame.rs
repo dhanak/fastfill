@@ -398,11 +398,8 @@ fn auto_framed_page_exports_with_corrected_dimensions_without_mutation() {
     let identity = state.pages.identity();
     let page = state.pages.current();
     let size = page.size;
-    let output = ExportPage::new(
-        size,
-        Some(page.image.as_ref().unwrap().display_handle().clone()),
-        &page.annotations,
-    );
+    let output =
+        ExportPage::new(size, page.display().cloned(), &page.annotations);
     let bytes = iced::futures::executor::block_on(export_pdf(
         vec![output],
         true,

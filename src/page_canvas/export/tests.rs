@@ -187,14 +187,8 @@ fn preserved_pdf_keeps_rotated_content_and_places_annotations_above_it() {
             .any(|text| text == b"Original form text")
     );
     assert!(output.len() < 35_000, "export has {} bytes", output.len());
-    let before = fastfill::pdf_import::import_pdf(source, 1, |_, _| true)
-        .unwrap()
-        .remove(0)
-        .pixels;
-    let after = fastfill::pdf_import::import_pdf(output, 1, |_, _| true)
-        .unwrap()
-        .remove(0)
-        .pixels;
+    let before = rasterized_pages(source).remove(0);
+    let after = rasterized_pages(output).remove(0);
     assert_eq!(before.dimensions(), after.dimensions());
     for (x, y) in [(20, 30), (240, 120), (275, 440)] {
         assert_eq!(before.get_pixel(x, y), after.get_pixel(x, y));
@@ -312,10 +306,7 @@ fn filtered_pdf_export_renders_source_without_a_cached_canvas_image() {
         async |_, _, _| true,
     ))
     .unwrap();
-    let output = fastfill::pdf_import::import_pdf(output, 1, |_, _| true)
-        .unwrap()
-        .remove(0)
-        .pixels;
+    let output = rasterized_pages(output).remove(0);
     assert_eq!(output.dimensions(), (600, 300));
     let [r, g, b, _] = output.get_pixel(300, 75).0;
     assert!((220..=238).contains(&g) && r < 30 && b < 30);
@@ -372,11 +363,11 @@ fn export_round_trips_page_order_dimensions_and_white_background() {
     let parsed = hayro::hayro_syntax::Pdf::new(pdf.clone()).unwrap();
     assert_eq!(parsed.pages()[0].render_dimensions(), (72.0, 144.0));
     assert_eq!(parsed.pages()[1].render_dimensions(), (144.0, 72.0));
-    let pages = fastfill::pdf_import::import_pdf(pdf, 20, |_, _| true).unwrap();
-    assert_eq!(pages[0].pixels.dimensions(), (300, 600));
-    assert_eq!(pages[1].pixels.dimensions(), (600, 300));
-    assert_eq!(pages[0].pixels.get_pixel(150, 300).0, [220, 32, 32, 255]);
-    assert_eq!(pages[1].pixels.get_pixel(300, 150).0, [255; 4]);
+    let pages = rasterized_pages(pdf);
+    assert_eq!(pages[0].dimensions(), (300, 600));
+    assert_eq!(pages[1].dimensions(), (600, 300));
+    assert_eq!(pages[0].get_pixel(150, 300).0, [220, 32, 32, 255]);
+    assert_eq!(pages[1].get_pixel(300, 150).0, [255; 4]);
 }
 
 #[test]
@@ -732,10 +723,8 @@ fn export_filters_scan_rows_losslessly_in_gray_and_color() {
             pdf.len(),
             previous.len(),
         );
-        let pages =
-            fastfill::pdf_import::import_pdf(pdf, 1, |_, _| true).unwrap();
+        let pages = rasterized_pages(pdf);
         let error: u64 = pages[0]
-            .pixels
             .as_raw()
             .iter()
             .zip(&expected)
@@ -750,18 +739,40 @@ fn unfiltered_pdf(
     size: PageSize,
     (w, h): (u32, u32),
 ) -> Vec<u8> {
-    let mut document = krilla::Document::new();
-    let mut page = document.start_page_with(
-        krilla::page::PageSettings::from_wh(size.width, size.height).unwrap(),
+    let samples: Vec<_> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| p[..3].iter().copied())
+        .collect();
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(
+        &mut png,
+        CompressionType::Default,
+        FilterType::NoFilter,
+    )
+    .write_image(&samples, w, h, image::ExtendedColorType::Rgb8)
+    .unwrap();
+    let compressed = png_image_data(&png).unwrap();
+    let mut pdf = Pdf::new();
+    let (catalog, tree, page, stream, image) = (
+        Ref::new(1),
+        Ref::new(2),
+        Ref::new(3),
+        Ref::new(4),
+        Ref::new(5),
     );
-    let mut surface = page.surface();
-    surface.draw_image(
-        krilla::image::Image::from_rgba8(pixels.to_vec(), w, h),
-        krilla::geom::Size::from_wh(size.width, size.height).unwrap(),
+    pdf.catalog(catalog).pages(tree);
+    pdf.pages(tree).kids([page]).count(1);
+    write_page(&mut pdf, page, tree, stream, size, None, Some(image));
+    write_image(
+        &mut pdf,
+        image,
+        (w, h),
+        (&compressed, false, Filter::FlateDecode),
+        None,
     );
-    surface.finish();
-    page.finish();
-    document.finish().unwrap()
+    pdf.finish()
 }
 
 #[test]
@@ -808,20 +819,13 @@ fn compact_export_uses_high_quality_jpeg_for_scans_and_png_for_line_art() {
         compact.len(),
         lossless.len()
     );
-    let expected =
-        fastfill::pdf_import::import_pdf(lossless, 1, |_, _| true).unwrap();
-    let actual =
-        fastfill::pdf_import::import_pdf(compact, 1, |_, _| true).unwrap();
-    assert_eq!(
-        expected[0].pixels.dimensions(),
-        actual[0].pixels.dimensions()
-    );
+    let expected = rasterized_pages(lossless);
+    let actual = rasterized_pages(compact);
+    assert_eq!(expected[0].dimensions(), actual[0].dimensions());
     let mut error = 0_u64;
     let mut black = 0;
     let mut retained = 0;
-    for (expected, actual) in
-        expected[0].pixels.pixels().zip(actual[0].pixels.pixels())
-    {
+    for (expected, actual) in expected[0].pixels().zip(actual[0].pixels()) {
         for (a, b) in expected.0.iter().zip(actual.0) {
             error += u64::from(a.abs_diff(b));
         }
@@ -831,7 +835,7 @@ fn compact_export_uses_high_quality_jpeg_for_scans_and_png_for_line_art() {
         }
     }
     assert!(
-        error < expected[0].pixels.as_raw().len() as u64 * 2,
+        error < expected[0].as_raw().len() as u64 * 2,
         "average channel error must stay below 2: {error}"
     );
     assert!(
@@ -853,26 +857,32 @@ fn real_document_export_size_and_timing() {
         return;
     }
     let started = std::time::Instant::now();
-    let pages =
-        fastfill::pdf_import::import_pdf(original.clone(), 20, |_, _| true)
-            .unwrap();
+    let source = Arc::new(original);
+    let previews = iced::futures::executor::block_on(
+        fastfill::pdf_import::inspect_previews(
+            source.clone(),
+            100,
+            async |_, _, _| true,
+        ),
+    )
+    .unwrap();
     let imported = started.elapsed();
-    let pages: Vec<_> = pages
+    let document = uuid::Uuid::new_v4();
+    let pages: Vec<_> = previews
         .into_iter()
-        .map(|page| {
+        .enumerate()
+        .map(|(page_index, page)| {
+            let (width, height) = page.dimensions;
             #[allow(clippy::cast_precision_loss)]
-            let size = PageSize::new(
-                612.0,
-                612.0 * page.info.height as f32 / page.info.width as f32,
-            );
-            ExportPage::new(
-                size,
-                Some(Handle::from_rgba(
-                    page.info.width,
-                    page.info.height,
-                    page.pixels.into_raw(),
-                )),
-                &Annotations::default(),
+            let size =
+                PageSize::new(612.0, 612.0 * height as f32 / width as f32);
+            blank(size).with_pdf(
+                PdfPageSource {
+                    document,
+                    page_index,
+                },
+                source.clone(),
+                PageCorrection::default(),
             )
         })
         .collect();
@@ -882,7 +892,7 @@ fn real_document_export_size_and_timing() {
             size: page.size,
             image: page.image.clone(),
             annotations: page.annotations.clone(),
-            source_pdf: None,
+            source_pdf: page.source_pdf.clone(),
         })
         .collect();
     let started = std::time::Instant::now();
@@ -903,7 +913,7 @@ fn real_document_export_size_and_timing() {
     eprintln!(
         "original={} lossless={} compact={} import={imported:?} \
          lossless_time={encoded:?} compact_time={:?}",
-        original.len(),
+        source.len(),
         lossless.len(),
         pdf.len(),
         started.elapsed(),
@@ -1131,8 +1141,8 @@ fn lossless_pdf_round_trip_preserves_rotated_text_alpha_and_edge_clipping() {
     if let Some(path) = std::env::var_os("FASTFILL_PDF_EXPORT_SAMPLE") {
         std::fs::write(path, &pdf).unwrap();
     }
-    let pages = fastfill::pdf_import::import_pdf(pdf, 20, |_, _| true).unwrap();
-    let actual = pages[0].pixels.as_raw();
+    let pages = rasterized_pages(pdf);
+    let actual = pages[0].as_raw();
     assert_eq!(expected.len(), actual.len());
     let total_error: u64 = expected
         .iter()
@@ -1143,7 +1153,7 @@ fn lossless_pdf_round_trip_preserves_rotated_text_alpha_and_edge_clipping() {
         total_error < u64::try_from(expected.len()).unwrap(),
         "round-trip average channel error must stay below 1: {total_error}"
     );
-    assert_eq!(pages[0].pixels.get_pixel(599, 599).0, [255; 4]);
+    assert_eq!(pages[0].get_pixel(599, 599).0, [255; 4]);
 }
 
 fn software_renderer() -> iced::Renderer {
@@ -1201,4 +1211,18 @@ fn canvas_reference(
     image::imageops::crop_imm(&image, 150, 150, 600, 600)
         .to_image()
         .into_raw()
+}
+
+fn rasterized_pages(bytes: Vec<u8>) -> Vec<image::RgbaImage> {
+    let source = fastfill::pdf_import::open_pdf(bytes).unwrap();
+    (0..source.pages().len())
+        .map(|index| {
+            fastfill::pdf_import::raster_pdf_page_for_export(
+                &source,
+                index,
+                PageCorrection::default(),
+            )
+            .unwrap()
+        })
+        .collect()
 }

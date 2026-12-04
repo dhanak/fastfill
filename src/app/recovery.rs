@@ -67,7 +67,7 @@ impl Recovery {
     }
 }
 
-// Called after ordinary edits and file operations, not worker completions.
+// Clear the checkpoint after a clean save or a project change.
 pub(super) fn synchronize(state: &mut FastFill) {
     let project = state.project.header.id;
     let recovery = &mut state.recovery;

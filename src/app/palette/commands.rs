@@ -1,4 +1,4 @@
-use super::super::{FastFill, ImagePicker, Message};
+use super::super::{FastFill, Message};
 use crate::icons::Glyph;
 use fastfill::annotations::Tool;
 use fastfill::geometry::Rect as PageRect;
@@ -246,7 +246,9 @@ impl Command {
                 any(target_os = "linux", target_os = "windows")
             ))]
             C::Camera => super::super::camera::can_open(state),
-            C::EditPage => enabled && state.image().is_some(),
+            C::EditPage => {
+                enabled && state.pages.current().original().is_some()
+            }
             C::Earlier => enabled && state.pages.active_index() > 0,
             C::Later => {
                 enabled && state.pages.active_index() + 1 < state.pages.len()
@@ -261,7 +263,7 @@ impl Command {
             C::Fill => enabled && state.annotations().current_fill().is_some(),
             // Closing the palette makes the existing help guard pass.
             C::Shortcuts => true,
-            _ => enabled && state.image_picker == ImagePicker::Idle,
+            _ => enabled,
         }
     }
 

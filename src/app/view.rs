@@ -1,4 +1,4 @@
-use super::{FastFill, ImagePicker, Message, TEXT_EDITOR_ID, page_size};
+use super::{FastFill, Message, TEXT_EDITOR_ID, page_size};
 use crate::appearance::{
     self, CONTROL_HEIGHT, action_button, annotation_color, text_font,
 };
@@ -117,20 +117,21 @@ fn heading(
             enabled.then_some(Message::ToggleMenu(super::menu::Kind::More)),
         ));
     } else {
+        let panels_enabled = super::controller::can_open_panel(state);
         bar = bar
             .push(super::project_view::export(state))
             .push(super::toolbar::icon_button(
                 Glyph::Search,
                 format!("Commands ({}+.)", super::command::label()),
                 false,
-                super::palette::can_open(state)
+                panels_enabled
                     .then_some(Message::Palette(super::palette::Event::Toggle)),
             ))
             .push(super::toolbar::icon_button(
                 Glyph::Help,
                 "Shortcuts",
                 false,
-                super::help::can_open(state).then_some(Message::ShowShortcuts),
+                panels_enabled.then_some(Message::ShowShortcuts),
             ));
     }
     container(bar.spacing(8).align_y(iced::Alignment::Center))
@@ -318,22 +319,17 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
         let active = state.pages.current();
         let waiting = super::pdf_preview::waiting(state);
         let page = PageCanvas {
-            image: state.image(),
+            image: active.display(),
             navigation: state.navigation,
             page_size,
             annotations: state.annotations(),
             input_epoch: state.input_epoch,
-            input_enabled: state.image_picker == ImagePicker::Idle
-                && state.project.is_idle()
-                && state.project.name_draft.is_none()
-                && !state.confirm_delete_all
-                && !state.confirm_delete_page
+            input_enabled: super::project_view::enabled(state)
                 && !state.show_shortcuts
                 && !state.palette.open
                 && state.open_menu.is_none()
                 && !state.phone.is_open()
-                && !waiting
-                && state.dragged_page.is_none(),
+                && !waiting,
             modifiers: state.modifiers,
             layer: CanvasLayer::Overlay,
         };
@@ -359,10 +355,10 @@ pub(super) fn document(state: &FastFill) -> Element<'_, Message> {
         }
         layers = layers.push(canvas(page).width(Fill).height(Fill));
         if waiting {
-            let label = active.pdf_preview_error.as_ref().map_or_else(
-                || "Rendering PDF page…".into(),
-                |error| format!("Could not preview PDF page: {error}"),
-            );
+            let label = match active.pdf().and_then(|pdf| pdf.error.as_ref()) {
+                Some(error) => format!("Could not preview PDF page: {error}"),
+                None => "Rendering PDF page…".into(),
+            };
             let label = container(text(label).size(15))
                 .padding(12)
                 .style(container::rounded_box);

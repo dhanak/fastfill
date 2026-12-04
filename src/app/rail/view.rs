@@ -2,7 +2,7 @@
 
 use super::WIDTH;
 use super::layout::{number_position, page_size, paper_bounds};
-use super::{FastFill, ImagePicker, Message, Rail};
+use super::{FastFill, Message, Rail};
 use crate::app::pages::EditorPage;
 use crate::appearance::{self, accent};
 use crate::icons::Glyph;
@@ -13,11 +13,7 @@ use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Size, Theme};
 use iced::{Vector, mouse};
 
 pub(in crate::app) fn view(state: &FastFill) -> Element<'_, Message> {
-    let enabled = state.image_picker == ImagePicker::Idle
-        && state.project.is_idle()
-        && !state.confirm_delete_all
-        && !state.confirm_delete_page
-        && state.dragged_page.is_none();
+    let enabled = super::super::project_view::enabled(state);
     let menu = page_menu(state, enabled);
     let first = Row::new()
         .push(super::super::toolbar::icon_button(
@@ -65,9 +61,9 @@ pub(in crate::app) fn view(state: &FastFill) -> Element<'_, Message> {
             Glyph::EditPage,
             "Edit page",
             false,
-            (enabled && state.image().is_some()).then_some(Message::PageEdit(
-                crate::app::page_edit::Event::Begin,
-            )),
+            (enabled && state.pages.current().original().is_some()).then_some(
+                Message::PageEdit(crate::app::page_edit::Event::Begin,)
+            ),
         ),
         super::super::toolbar::icon_button(
             Glyph::Delete,
