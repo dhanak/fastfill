@@ -222,7 +222,11 @@ fn actual_detection_is_cached_in_original_space_across_filters_and_rotation() {
     assert_eq!(second.settings.rotation_quarter_turns, 3);
     assert!(Arc::ptr_eq(&first.original, &second.original));
     assert!(std::ptr::eq(cached, original.framing.get().unwrap()));
-    assert_eq!(original.pixels, pixels);
+    assert_eq!(*original.pixels, pixels);
+    let Handle::Rgba { pixels, .. } = &original.handle else {
+        panic!("expected a decoded image");
+    };
+    assert_eq!(pixels.as_ptr(), original.pixels.as_raw().as_ptr());
 }
 
 #[test]

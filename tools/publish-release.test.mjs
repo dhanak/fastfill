@@ -212,14 +212,35 @@ function publish(mode, ref = "refs/heads/master", version = "1.2.3") {
     }
     writeFileSync(join(directory, "gh"), `#!/bin/sh
 echo "$*" >> "$TEST_LOG"
-if [ "$1 $2" = "release view" ]; then
-  [ "$TEST_MODE" != new ]
-elif [ "$1 $2" = "release upload" ]; then
-  [ "$TEST_MODE" != upload-failure ]
-else
-  exit 0
-fi
+case "$1 $2" in
+  "release view")
+    if [ "$5" = isDraft ]; then
+      case "$TEST_MODE" in
+        new|partial-upload) exit 1 ;;
+        published|published-missing) echo false ;;
+        *) echo true ;;
+      esac
+    elif [ "$TEST_MODE" = published ] || [ "$TEST_MODE" = published-missing ]; then
+      cat previous.txt
+    else
+      cat draft.txt
+    fi ;;
+  "release upload")
+    shift 3
+    : > draft.txt
+    for asset in "$@"; do
+      [ "$asset" = --clobber ] && break
+      echo "$asset" >> draft.txt
+      if [ "$TEST_MODE" = partial-upload ] && [ "$(wc -l < draft.txt)" = 2 ]; then
+        exit 1
+      fi
+    done ;;
+  "release edit") cp draft.txt public.txt ;;
+esac
 `, { mode: 0o755 });
+    const previous = Object.values(archives).filter(archive =>
+      mode !== "published-missing" || archive !== archives.web);
+    writeFileSync(join(directory, "previous.txt"), previous.join("\n") + "\n");
     const result = spawnSync("bash", [
       "-e", "-u", "-o", "pipefail", "-c", script,
     ], {
@@ -232,19 +253,22 @@ fi
         TEST_LOG: log,
         TEST_MODE: mode,
         GITHUB_REF: ref,
-        GITHUB_REPOSITORY: "example/fastfill",
         GITHUB_SHA: "0123456789abcdef",
       },
     });
-    return { ...result, calls: existsSync(log)
-      ? readFileSync(log, "utf8").trim().split("\n") : [] };
+    const lines = filename => existsSync(filename)
+      ? readFileSync(filename, "utf8").trim().split("\n") : [];
+    return { ...result, calls: lines(log),
+      staged: lines(join(directory, "draft.txt")),
+      published: lines(join(directory, "public.txt")),
+      previous: lines(join(directory, "previous.txt")) };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
 for (const mode of [
-  "new", "existing", "upload-failure",
+  "new", "draft", "partial-upload", "published", "published-missing",
   "missing-windows", "empty-windows", "missing-linux", "empty-linux",
   "missing-macos", "empty-macos", "missing-web", "empty-web",
 ]) {
@@ -257,65 +281,49 @@ for (const mode of [
         "Never call GitHub without all four nonempty archives");
       return;
     }
-    const calls = result.calls;
-    assert.equal(calls[0], "release view dev");
-    assert.equal(result.status, mode === "upload-failure" ? 1 : 0,
-      result.stderr);
-    if (mode === "new") {
-      assert.equal(calls.length, 2);
-      assert.match(calls[1], /^release create dev /);
-      for (const archive of Object.values(archives)) {
-        assert.ok(calls[1].includes(archive));
-      }
-      assert.match(calls[1], /--prerelease=true --latest=false/);
-      assert.match(calls[1], /--target 0123456789abcdef/);
-    } else {
-      assert.equal(calls[1], "release upload dev " +
-        Object.values(archives).join(" ") + " --clobber");
-      if (mode === "upload-failure") {
-        assert.equal(calls.length, 2,
-          "Never advance the tag after failed upload");
-      } else {
-        assert.equal(calls.length, 4);
-        assert.match(calls[2], /git\/refs\/tags\/dev /);
-        assert.match(calls[2], /-f sha=0123456789abcdef -F force=true/);
-        assert.match(calls[3], /^release edit dev /);
-        assert.match(calls[3], /--prerelease --latest=false/);
-      }
-    }
+    checkPublication(result, "dev-0123456789abcdef", mode, true);
   });
 }
 
 for (const version of ["1.2.3", "1.2.3-alpha.1", "1.2.3+build-alpha"]) {
-  for (const mode of ["new", "existing", "upload-failure"]) {
+  for (const mode of ["new", "draft", "published", "partial-upload"]) {
     test(`Publish version v${version}: ${mode}`, () => {
       const result = publish(mode, `refs/tags/v${version}`, version);
-      assert.equal(result.status, mode === "upload-failure" ? 1 : 0,
-        result.stderr);
-      assert.equal(result.calls[0], `release view v${version}`);
-      assert.ok(result.calls.every(call => !call.startsWith("api ")),
-        "Version tags must never move");
       const prerelease = version.split("+", 1)[0].includes("-");
-      const flags = `--prerelease=${prerelease} --latest=${!prerelease}`;
-      if (mode === "new") {
-        assert.equal(result.calls.length, 2);
-        assert.ok(result.calls[1].startsWith(`release create v${version} `));
-        assert.ok(result.calls[1].includes(flags));
-        assert.match(result.calls[1], /--verify-tag --generate-notes/);
-        for (const archive of Object.values(archives)) {
-          assert.ok(result.calls[1].includes(archive));
-        }
-      } else if (mode === "existing") {
-        assert.equal(result.calls.length, 3);
-        assert.ok(result.calls[1].startsWith(`release upload v${version} `));
-        assert.ok(result.calls[2].startsWith(`release edit v${version} `));
-        assert.ok(result.calls[2].includes(flags));
-      } else {
-        assert.equal(result.calls.length, 2,
-          "Never edit a release after failed upload");
-      }
+      checkPublication(result, `v${version}`, mode, prerelease);
     });
   }
+}
+
+function checkPublication(result, tag, mode, prerelease) {
+  const { calls } = result;
+  const assets = Object.values(archives);
+  const failed = ["partial-upload", "published-missing"].includes(mode);
+  assert.equal(result.status, failed ? 1 : 0, result.stderr);
+  assert.equal(calls.shift(), `release view ${tag} --json isDraft --jq .isDraft`);
+  if (["new", "partial-upload"].includes(mode)) {
+    const create = calls.shift();
+    assert.ok(create.startsWith(`release create ${tag} --draft --title `));
+    assert.ok(create.includes(`--prerelease=${prerelease} --latest=false`));
+    assert.match(create, tag.startsWith("dev-")
+      ? /--target 0123456789abcdef/ : /--verify-tag --generate-notes/);
+  }
+  if (!mode.startsWith("published")) {
+    assert.equal(calls.shift(), `release upload ${tag} ${assets.join(" ")} --clobber`);
+  }
+  if (mode === "partial-upload") {
+    assert.deepEqual(result.staged, assets.slice(0, 2));
+    assert.deepEqual(result.previous, assets);
+  } else {
+    assert.ok(calls.shift().startsWith(`release view ${tag} --json assets `));
+  }
+  if (!failed && !mode.startsWith("published")) {
+    assert.equal(calls.shift(), `release edit ${tag} --draft=false --latest=${!prerelease}`);
+    assert.deepEqual(result.published, assets);
+  } else {
+    assert.deepEqual(result.published, []);
+  }
+  assert.deepEqual(calls, []);
 }
 
 for (const [ref, version] of [

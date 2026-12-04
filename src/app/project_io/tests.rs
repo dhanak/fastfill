@@ -75,6 +75,28 @@ fn path_open_uses_the_project_loader_and_tracks_the_file() {
     assert!(open_project_path(path).is_err());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_save_checks_the_exact_destination_before_writing() {
+    let stem = std::env::temp_dir()
+        .join(format!("fastfill-save-{}", uuid::Uuid::new_v4()));
+    let wrong = stem.with_extension("pdf");
+    std::fs::write(&wrong, b"existing").unwrap();
+    let state = FastFill::default();
+    for path in [&stem, &wrong] {
+        let snapshot = state.project_snapshot().unwrap();
+        assert!(save_project_path(snapshot, path.clone()).is_err());
+    }
+    assert_eq!(std::fs::read(&wrong).unwrap(), b"existing");
+    assert!(!stem.exists());
+    let path = stem.with_extension("DOCSCAN");
+    let snapshot = state.project_snapshot().unwrap();
+    save_project_path(snapshot, path.clone()).unwrap();
+    assert!(open_project_path(path.clone()).is_ok());
+    std::fs::remove_file(wrong).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn distinct_sources_stage_each_correction_without_changing_saved_pixels() {
     let (archive, source) = fixture();

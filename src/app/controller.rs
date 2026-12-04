@@ -301,6 +301,7 @@ pub(super) fn update(state: &mut FastFill, message: Message) -> Task<Message> {
         return Task::none();
     }
     let task = update_inner(state, message);
+    state.pages.prune_history();
     #[cfg(target_arch = "wasm32")]
     if state.browser_text.is_some() {
         super::web_text::set_visible(
@@ -427,7 +428,6 @@ fn update_inner(state: &mut FastFill, message: Message) -> Task<Message> {
         return Task::batch([task, super::snap::synchronize(state)]);
     }
     let task = update_editor(state, message);
-    state.pages.current_mut().prune_versions();
     #[cfg(not(target_arch = "wasm32"))]
     super::recovery::synchronize(state);
     Task::batch([task, super::snap::synchronize(state)])

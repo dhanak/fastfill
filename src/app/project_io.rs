@@ -3,8 +3,8 @@
 use crate::picker::ImportedImage;
 use fastfill::correction::{PageCorrection, correct_image};
 use fastfill::project::{
-    LoadedAsset, LoadedProject, PdfSources, Project, decode_editor_page,
-    load_archive_with_images,
+    LoadedAsset, LoadedProject, PdfSources, Project, ProjectLoadError,
+    decode_editor_page, load_archive_with_images,
 };
 use iced::widget::image::Handle;
 use std::collections::BTreeMap;
@@ -116,11 +116,7 @@ pub(super) async fn open_project(
 pub(super) fn open_project_path(
     path: PathBuf,
 ) -> Result<OpenedProject, String> {
-    if !path
-        .extension()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("docscan"))
-    {
+    if !is_project_path(&path) {
         return Err("FastFill can only open .docscan projects.".into());
     }
     let path = if path.is_absolute() {
@@ -149,57 +145,33 @@ pub(super) fn decode_project(
     name: String,
 ) -> Result<OpenedProject, String> {
     let mut pixels = BTreeMap::new();
-    let mut on_image = |name: &str, image: image::DynamicImage| {
+    let loaded = load_archive_with_images(reader, |page, image| {
         let image = image.into_rgba8();
-        pixels.insert(
-            name.to_owned(),
-            Handle::from_rgba(image.width(), image.height(), image.into_raw()),
-        );
-    };
-    let loaded = load_archive_with_images(reader, &mut on_image)
-        .map_err(|error| error.to_string())?;
+        let correction = PageCorrection::from(page);
+        let image = if correction == PageCorrection::default() {
+            image
+        } else {
+            correct_image(&image, correction).map_err(|error| {
+                ProjectLoadError::Invalid(format!(
+                    "Correction for {} failed: {error}",
+                    page.source_asset,
+                ))
+            })?
+        };
+        pixels.insert(page.source_asset.clone(), image);
+        Ok(())
+    })
+    .map_err(|error| error.to_string())?;
     let mut opened = prepare_opened(loaded, path, name)?;
-    // One source decode per asset, but a separate corrected display per page.
-    // Stage everything privately; an error must not install a partial project.
-    for (index, (page, image)) in opened
-        .project
-        .pages
-        .iter()
-        .zip(&mut opened.images)
-        .enumerate()
-    {
+    // Install each staged display without retaining the temporary sources.
+    for (page, image) in opened.project.pages.iter().zip(&mut opened.images) {
         let Some(image) = image else {
             continue;
         };
-        let source = pixels
-            .get(&page.source_asset)
+        let display = pixels
+            .remove(&page.source_asset)
             .ok_or("Page image pixels are missing.")?;
-        image.display = Some(source.clone());
-        let correction = PageCorrection::from(page);
-        if correction != PageCorrection::default() {
-            let Handle::Rgba {
-                width,
-                height,
-                pixels,
-                ..
-            } = source
-            else {
-                return Err(
-                    "Source pixels must be decoded before editing.".into()
-                );
-            };
-            let source = image::RgbaImage::from_raw(
-                *width,
-                *height,
-                pixels.as_ref().to_vec(),
-            )
-            .ok_or("Source pixels are invalid.")?;
-            let corrected =
-                correct_image(&source, correction).map_err(|error| {
-                    format!("Page {} correction failed: {error}", index + 1)
-                })?;
-            image.set_pixels(corrected);
-        }
+        image.set_pixels(display);
     }
     Ok(opened)
 }
@@ -289,26 +261,22 @@ pub(super) async fn save_project(
     // Native Save writes the existing path; Save as uses the native dialog.
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Some(path) = path {
-            let archive = encode_snapshot(snapshot)?;
-            fastfill::project::save_archive_file(&archive, &path)
-                .map_err(|error| error.to_string())?;
-            return Ok(Some(receipt(path)));
-        }
-        let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Save project")
-            .set_file_name(&name)
-            .add_filter("FastFill project", &["docscan"]);
-        if let Some(directory) = directory.filter(|p| p.is_dir()) {
-            dialog = dialog.set_directory(directory);
-        }
-        let Some(file) = dialog.save_file().await else {
-            return Ok(None);
+        let path = if let Some(path) = path {
+            path
+        } else {
+            let mut dialog = rfd::AsyncFileDialog::new()
+                .set_title("Save project")
+                .set_file_name(&name)
+                .add_filter("FastFill project", &["docscan"]);
+            if let Some(directory) = directory.filter(|p| p.is_dir()) {
+                dialog = dialog.set_directory(directory);
+            }
+            let Some(file) = dialog.save_file().await else {
+                return Ok(None);
+            };
+            file.path().to_path_buf()
         };
-        let archive = encode_snapshot(snapshot)?;
-        fastfill::project::save_archive_file(&archive, file.path())
-            .map_err(|error| error.to_string())?;
-        Ok(Some(receipt(file.path().to_path_buf())))
+        save_project_path(snapshot, path).map(Some)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -324,6 +292,28 @@ pub(super) async fn save_project(
         )?;
         Ok(Some(SaveReceipt { path: None, name }))
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_project_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("docscan"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_project_path(
+    snapshot: SaveSnapshot,
+    path: PathBuf,
+) -> Result<SaveReceipt, String> {
+    // Keep the exact path the dialog checked for overwrite confirmation.
+    if !is_project_path(&path) {
+        return Err("Choose a filename ending in .docscan to save.".into());
+    }
+    let archive = encode_snapshot(snapshot)?;
+    fastfill::project::save_archive_file(&archive, &path)
+        .map_err(|error| error.to_string())?;
+    Ok(receipt(path))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

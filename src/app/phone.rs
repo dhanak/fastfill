@@ -78,6 +78,9 @@ pub(super) fn resize(
         }
         return None;
     }
+    if state.palette.open {
+        state.palette.query.clear();
+    }
     // The desktop rail cannot finish an animation while it is offscreen.
     *state.rail_motion.get_mut() = super::rail::Motion::default();
     // The browser keyboard can resize the canvas while a text field is active.

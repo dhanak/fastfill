@@ -221,30 +221,66 @@ impl EditorPage {
     }
 
     pub(in crate::app) fn prune_versions(&mut self) {
+        self.limit_history(64 * 1024 * 1024);
+    }
+
+    pub(super) fn history_bytes(&self) -> usize {
+        let current = self.annotations.page_context();
+        self.annotations.history_bytes()
+            + self
+                .versions
+                .iter()
+                .filter(|(context, _)| **context != current)
+                .map(|(_, version)| version.retained_bytes)
+                .sum::<usize>()
+    }
+
+    pub(super) fn limit_history(&mut self, limit: usize) {
         loop {
             self.versions.retain(|context, _| {
                 self.annotations.uses_page_context(*context)
             });
-            let retained = self
-                .versions
-                .iter()
-                .filter(|(context, _)| {
-                    **context != self.annotations.page_context()
-                })
-                .map(|(_, version)| version.retained_bytes)
-                .sum();
-            if !self.annotations.trim_history(retained) {
+            if self.history_bytes() <= limit
+                || !self.annotations.drop_oldest_history()
+            {
                 break;
             }
         }
-        self.versions
-            .retain(|context, _| self.annotations.uses_page_context(*context));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_history_releases_inactive_versions_and_keeps_current_state() {
+        let mut pages = super::super::Pages::default();
+        pages.items.push(EditorPage::default());
+        for page in &mut pages.items {
+            let change =
+                page.annotations.prepare_page_change(page.size).unwrap();
+            page.annotations.commit_page_change(change, 1).unwrap();
+            let mut old = page.version();
+            old.retained_bytes = 24 * 1024;
+            page.versions.insert(0, old);
+            page.versions.insert(1, page.version());
+        }
+        pages.active = 1;
+        let budget = 32 * 1024;
+        pages.limit_history(budget);
+        assert_eq!(pages.items[0].versions.len(), 1);
+        assert_eq!(pages.items[0].annotations.page_context(), 1);
+        assert!(pages.current().annotations.can_undo());
+        assert!(pages.current_mut().history(false).unwrap());
+        pages.limit_history(budget);
+        assert!(pages.current_mut().history(true).unwrap());
+        pages.limit_history(budget);
+        assert!(
+            pages.iter().map(EditorPage::history_bytes).sum::<usize>()
+                <= budget
+        );
+    }
 
     #[test]
     fn oversized_old_page_version_prunes_undo_and_its_pixels() {

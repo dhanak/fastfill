@@ -40,6 +40,7 @@ pub(super) fn view(
             height,
         },
         Message::StrokeWidth,
+        stacked && state.phone.is_open(),
     )
 }
 

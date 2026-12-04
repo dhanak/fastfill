@@ -1,4 +1,4 @@
-use super::model::Project;
+use super::model::{Project, ProjectPage};
 use super::validate::{
     MAXIMUM_IMAGE_BYTES, validate_asset_name, validate_project,
 };
@@ -103,7 +103,7 @@ pub fn load_archive<R>(reader: R) -> Result<LoadedProject, ProjectLoadError>
 where
     R: Read + Seek,
 {
-    load_archive_with_images(reader, |_, _| {})
+    load_archive_with_images(reader, |_, _| Ok(()))
 }
 
 /// Load and validate an archive, passing decoded pixels to a staging callback.
@@ -114,7 +114,10 @@ where
 /// Returns the same validation and I/O errors as `load_archive`.
 pub fn load_archive_with_images<R>(
     mut reader: R,
-    mut on_image: impl FnMut(&str, image::DynamicImage),
+    mut on_image: impl FnMut(
+        &ProjectPage,
+        image::DynamicImage,
+    ) -> Result<(), ProjectLoadError>,
 ) -> Result<LoadedProject, ProjectLoadError>
 where
     R: Read + Seek,
@@ -185,7 +188,7 @@ where
             invalid(format!("Page asset is invalid: {error}"))
         })?;
         validate_asset(page, info)?;
-        on_image(&page.source_asset, pixels);
+        on_image(page, pixels)?;
         assets.insert(page.source_asset.clone(), LoadedAsset { bytes, info });
     }
 

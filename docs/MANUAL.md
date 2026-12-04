@@ -42,9 +42,10 @@ recalls your last drawing tool. Tap **Tools** for the complete picker or
 **Style** to change properties and act on selected annotations. Swipe vertically
 to scroll a sheet. Use **Close** or tap outside to return to the canvas. Pinch
 and pan on the document. The header menu has undo, redo, fit and PDF export.
-Lift your drawing finger before opening the project menu.
-With a keyboard, Escape closes **Style** and discards a pending size or width.
-Undo and Redo discard a pending number and keep **Style** open.
+**Commands** shows a grouped tap list. Use **−** and **+** in **Style** to
+change text size and stroke width. Lift your drawing finger before opening the
+project menu. With a keyboard, Escape closes **Style** and discards a pending
+size or width. Undo and Redo discard a pending number and keep **Style** open.
 Annotation shortcuts and canvas text editing pause while a sheet is open.
 
 With **Text** active, tap the page to open the phone keyboard and a text field.
@@ -59,10 +60,10 @@ restores the previous text.
 
 Choose a tool in the Tools panel: Select, Rectangle, Oval, Line, Arrow, Check,
 Cross, Text, Pen, or Highlight. Draw with a drag; click with Text to place its
-caret and type. Set color and line width (0.25–40 px) in the panel. Closed shapes
-can be filled. Text has font, size, bold, italic, and underline controls.
-Changing a property with an annotation selected edits that annotation; without
-a selection it sets the next annotation's default. Switching tools clears
+caret and type. Set color and line width (0.25–40 px) in the panel. Closed
+shapes can be filled. Text has font, size, bold, italic, and underline controls.
+Changing a property with an annotation selected edits that annotation; without a
+selection it sets the next annotation's default. Switching tools clears
 selection.
 
 While editing text or with text annotations selected, **Ctrl+B**, **Ctrl+I** and
@@ -160,9 +161,9 @@ overlay sized to the exported page. Overlays render at up to 300 DPI within the
 per-image raster limit. Perspective corrections, color adjustments and some PDFs
 with existing interactive or document-level features use flattened export.
 FastFill flattens a source at its physical page size if copying it would exceed
-the 100 MiB export limit.
-If an export with copied content still exceeds the limit, FastFill retries once
-with less space for copies. The finished PDF must fit the limit.
+the 100 MiB export limit. If an export with copied content still exceeds the
+limit, FastFill retries once with less space for copies. The finished PDF must
+fit the limit.
 
 Flattened pages render at up to 300 DPI, reduced as needed to fit per-image and
 batch raster limits. They use high-quality JPEG (quality 95) or lossless
@@ -179,8 +180,8 @@ Projects hold up to 100 pages, including at most 20 image or blank pages. An
 image may be at most 50 megapixels, with a 200-megapixel budget across source
 images and a separate 200-megapixel budget for corrected images. If an operation
 would exceed a limit, FastFill refuses it without changing the project. Each
-page also limits annotations and retained undo history; the oldest undo steps
-are discarded when the history budget is full.
+page limits annotations. The document shares one undo/redo budget across pages.
+When full, it drops distant steps on inactive pages first.
 
 Memory and storage budgets reserve room for retained undo/redo states. Project
 metadata is limited to 5 MiB. Images, original PDFs and metadata share a 600 MiB
@@ -188,10 +189,9 @@ storage budget.
 
 FastFill renders the selected PDF page on demand and keeps small thumbnails for
 the page rail. The preview resolution does not affect preserved PDF output.
-Browser PDF import and export report progress and check for cancellation
-between stages. The export banner shows which original PDF is being copied.
-Export yields between original PDFs. A complex individual stage can still take
-time.
+Browser PDF import and export report progress and check for cancellation between
+stages. The export banner shows which original PDF is being copied. Export
+yields between original PDFs. A complex individual stage can still take time.
 Errors and warnings can be dismissed manually and disappear after ten seconds.
 Imported photos honor their stored orientation automatically.
 

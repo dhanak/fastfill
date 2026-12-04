@@ -415,18 +415,29 @@ impl Annotations {
         let mut dropped = false;
         while self.history_bytes.saturating_add(extra_bytes)
             > super::HISTORY_BYTES_LIMIT
+            && self.drop_oldest_history()
         {
-            let snapshot = if !self.undo.is_empty() {
-                self.undo.remove(0)
-            } else if !self.redo.is_empty() {
-                self.redo.remove(0)
-            } else {
-                break;
-            };
-            self.history_bytes -= snapshot.bytes();
             dropped = true;
         }
         dropped
+    }
+
+    #[must_use]
+    pub const fn history_bytes(&self) -> usize {
+        self.history_bytes
+    }
+
+    /// Remove the farthest undo step, then the farthest redo step.
+    pub fn drop_oldest_history(&mut self) -> bool {
+        let snapshot = if !self.undo.is_empty() {
+            self.undo.remove(0)
+        } else if !self.redo.is_empty() {
+            self.redo.remove(0)
+        } else {
+            return false;
+        };
+        self.history_bytes -= snapshot.bytes();
+        true
     }
 }
 

@@ -194,6 +194,7 @@ fn controls(
             height,
         },
         Message::FontSize,
+        stacked && state.phone.is_open(),
     );
     [
         pick_list(

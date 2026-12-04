@@ -408,9 +408,19 @@ export async function capturePhoto(pixelBudget, analyze = null) {
     new ResizeObserver(layout) : null;
 
   function stop() {
-    stream?.getTracks().forEach(track => track.stop());
+    const previous = stream;
     stream = null;
+    previous?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
+  }
+
+  function trackEnded(next) {
+    if (closed || stream !== next || captured) return;
+    generation += 1;
+    resetAnalysis();
+    stop();
+    controls("paused");
+    status.textContent = "Camera stopped. Resume preview to reconnect.";
   }
 
   function clearPhoto() {
@@ -560,10 +570,15 @@ export async function capturePhoto(pixelBudget, analyze = null) {
         return;
       }
       stream = next;
+      const track = next.getVideoTracks()[0];
+      if (!track || track.readyState === "ended") {
+        trackEnded(next);
+        return;
+      }
+      track.addEventListener("ended", () => trackEnded(next), { once: true });
       video.srcObject = next;
       await video.play();
       if (closed || turn !== generation) return;
-      const track = next.getVideoTracks()[0];
       const front = track.getSettings().facingMode === "user" ||
         /front|selfie/i.test(track.label);
       mirror(mirrorOverride ?? front);

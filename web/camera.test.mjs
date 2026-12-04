@@ -10,15 +10,7 @@ function fixture(options = {}) {
     turns: [],
     drawn: [],
     bitmaps: [],
-    track: {
-      label: "Front camera",
-      getSettings: () => ({ facingMode: "user", deviceId: "front" }),
-      stop() { camera.stopped += 1; },
-    },
-  };
-  const stream = {
-    getTracks: () => [camera.track],
-    getVideoTracks: () => [camera.track],
+    tracks: [],
   };
   const element = () => ({
     disabled: false,
@@ -110,7 +102,14 @@ function fixture(options = {}) {
     mediaDevices: {
       getUserMedia: async request => {
         camera.requests.push(request);
-        return stream;
+        const track = Object.assign(new EventTarget(), {
+          label: "Front camera",
+          readyState: "live",
+          getSettings: () => ({ facingMode: "user", deviceId: "front" }),
+          stop() { this.readyState = "ended"; camera.stopped += 1; },
+        });
+        camera.tracks.push(track);
+        return { getTracks: () => [track], getVideoTracks: () => [track] };
       },
       enumerateDevices: async () => [
         { kind: "videoinput", label: "Front", deviceId: "front" },
@@ -176,6 +175,32 @@ function fixture(options = {}) {
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("an ended track pauses only the current preview and can restart", async () => {
+  const ui = fixture();
+  try {
+    const result = capturePhoto(50_000_000);
+    await tick();
+    ui.button("pause").onclick();
+    ui.button("play").onclick();
+    await tick();
+    ui.camera.tracks[0].dispatchEvent(new Event("ended"));
+    assert.equal(ui.button("capture").disabled, false);
+    ui.camera.tracks[1].dispatchEvent(new Event("ended"));
+    assert.equal(ui.button("capture").disabled, true);
+    assert.equal(ui.button("play").disabled, false);
+    assert.match(ui.status.textContent, /Camera stopped/);
+    ui.button("play").onclick();
+    await tick();
+    await ui.button("capture").onclick();
+    ui.camera.tracks[2].dispatchEvent(new Event("ended"));
+    assert.equal(ui.button("use").disabled, false);
+    ui.button("cancel").onclick();
+    assert.equal(await result, null);
+  } finally {
+    ui.restore();
+  }
+});
 
 test("camera rejects an insecure origin before opening a stream", async () => {
   const ui = fixture();

@@ -9,16 +9,25 @@ use fastfill::form_snap::CornerFeatures;
 use fastfill::image_input::decode_image;
 use fastfill::project::CropQuad;
 use iced::Task;
+use iced::advanced::graphics::core::Bytes;
 use iced::widget::image::Handle;
 use image::RgbaImage;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
 pub(super) struct Original {
-    pub(super) pixels: RgbaImage,
+    pub(super) pixels: Arc<RgbaImage>,
     pub(super) handle: Handle,
     pub(super) corners: Result<CornerFeatures, String>,
     pub(super) framing: OnceLock<Result<DocumentDetection, String>>,
+}
+
+struct SharedPixels(Arc<RgbaImage>);
+
+impl AsRef<[u8]> for SharedPixels {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_raw()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -76,14 +85,12 @@ pub(super) fn build(
                     return Err("Original image is not loaded.".into());
                 }
             };
-            let handle = match handle {
-                Handle::Rgba { .. } => handle,
-                _ => Handle::from_rgba(
-                    pixels.width(),
-                    pixels.height(),
-                    pixels.as_raw().clone(),
-                ),
-            };
+            let pixels = Arc::new(pixels);
+            let handle = Handle::from_rgba(
+                pixels.width(),
+                pixels.height(),
+                Bytes::from_owner(SharedPixels(pixels.clone())),
+            );
             let corners = CornerFeatures::analyze(&pixels)
                 .map_err(|error| error.to_string());
             Arc::new(Original {

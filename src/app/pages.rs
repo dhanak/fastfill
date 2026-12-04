@@ -151,6 +151,33 @@ impl Default for Pages {
 }
 
 impl Pages {
+    pub(super) fn prune_history(&mut self) {
+        self.limit_history(64 * 1024 * 1024);
+    }
+
+    fn limit_history(&mut self, budget: usize) {
+        self.current_mut().prune_versions();
+        let mut excess = self
+            .items
+            .iter()
+            .map(EditorPage::history_bytes)
+            .sum::<usize>()
+            .saturating_sub(budget);
+        // Prefer leaving the current page's undo and redo steps available.
+        for index in (0..self.len())
+            .filter(|&i| i != self.active)
+            .chain(std::iter::once(self.active))
+        {
+            if excess == 0 {
+                break;
+            }
+            let page = &mut self.items[index];
+            let bytes = page.history_bytes();
+            page.limit_history(bytes.saturating_sub(excess));
+            excess = excess.saturating_sub(bytes - page.history_bytes());
+        }
+    }
+
     pub(super) fn identity(&self) -> Vec<(Uuid, u64)> {
         self.items
             .iter()

@@ -69,8 +69,13 @@ fn staged_display_reuses_the_validated_pixels_and_preserves_source_bytes() {
     );
     let mut decoded = Vec::new();
     let loaded =
-        load_archive_with_images(Cursor::new(bytes), |name, pixels| {
-            decoded.push((name.to_owned(), pixels.width(), pixels.height()));
+        load_archive_with_images(Cursor::new(bytes), |page, pixels| {
+            decoded.push((
+                page.source_asset.clone(),
+                pixels.width(),
+                pixels.height(),
+            ));
+            Ok(())
         })
         .unwrap();
     assert_eq!(decoded, [("page.png".into(), 1, 1)]);

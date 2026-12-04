@@ -2,7 +2,7 @@
 
 use crate::appearance::action_button;
 use iced::widget::text_input;
-use iced::widget::{mouse_area, row, text};
+use iced::widget::{container, mouse_area, row, text};
 use iced::{Element, Fill, mouse};
 
 #[derive(Clone, Debug)]
@@ -30,6 +30,7 @@ pub(super) struct Config {
 pub(super) fn view<Message: Clone + 'static>(
     config: &Config,
     on_event: fn(Event) -> Message,
+    step_only: bool,
 ) -> Element<'static, Message> {
     let invalid = config.invalid;
     let step_button = |label, direction| {
@@ -45,29 +46,45 @@ pub(super) fn view<Message: Clone + 'static>(
         .width(config.height)
         .height(config.height)
     };
-    let input = text_input(config.placeholder, &config.value)
-        .id(config.id)
-        .on_input_maybe(
-            config
-                .enabled
-                .then_some(move |value| on_event(Event::Input(value))),
+    let input: Element<'_, Message> = if step_only {
+        container(
+            text(if config.value.is_empty() {
+                config.placeholder.to_owned()
+            } else {
+                config.value.clone()
+            })
+            .size(16),
         )
-        .on_submit_maybe(config.enabled.then_some(on_event(Event::Apply)))
-        .width(if config.stacked { Fill } else { 60.into() })
-        .size(16)
-        .line_height(iced::widget::text::LineHeight::Absolute(20.0.into()))
-        .padding([
-            (config.height - 20.0) / 2.0,
-            if config.stacked { 8.0 } else { 6.0 },
-        ])
-        .style(move |theme, status| {
-            let mut style = text_input::default(theme, status);
-            if invalid {
-                style.border.color =
-                    theme.extended_palette().danger.strong.color;
-            }
-            style
-        });
+        .center_x(Fill)
+        .center_y(config.height)
+        .style(container::bordered_box)
+        .into()
+    } else {
+        text_input(config.placeholder, &config.value)
+            .id(config.id)
+            .on_input_maybe(
+                config
+                    .enabled
+                    .then_some(move |value| on_event(Event::Input(value))),
+            )
+            .on_submit_maybe(config.enabled.then_some(on_event(Event::Apply)))
+            .width(if config.stacked { Fill } else { 60.into() })
+            .size(16)
+            .line_height(iced::widget::text::LineHeight::Absolute(20.0.into()))
+            .padding([
+                (config.height - 20.0) / 2.0,
+                if config.stacked { 8.0 } else { 6.0 },
+            ])
+            .style(move |theme, status| {
+                let mut style = text_input::default(theme, status);
+                if invalid {
+                    style.border.color =
+                        theme.extended_palette().danger.strong.color;
+                }
+                style
+            })
+            .into()
+    };
     mouse_area(
         row![
             step_button("−", -1),

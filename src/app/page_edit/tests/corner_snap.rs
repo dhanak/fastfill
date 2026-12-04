@@ -455,7 +455,7 @@ fn original_hints_are_reused_across_corrections_not_derived_from_preview() {
         (320, 240)
     );
     let failed = Arc::new(Original {
-        pixels: pixels(),
+        pixels: Arc::new(pixels()),
         handle: original.handle.clone(),
         corners: Err("Test failure".into()),
         framing: std::sync::OnceLock::new(),

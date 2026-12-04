@@ -106,9 +106,18 @@ manifests have a 5 MiB budget. Edits and imports are checked before commit,
 including normalized image bytes and retained undo/redo metadata capacity.
 
 Each page allows 10,000 annotations; each text box 10,000 UTF-16 units,
-including paste; each ink stroke 100,000 samples. Each page keeps a 64 MiB
-undo/redo budget and drops oldest states first. These limits bound retained
-project data, not every renderer allocation or temporary worker buffer.
+including paste; each ink stroke 100,000 samples. The project keeps a shared 64
+MiB undo/redo budget for annotation snapshots and prior correction rasters. When
+full, it evicts distant steps on inactive pages first. Opening an archive stages
+one source correction at a time. Edit page shares the decoded original with the
+renderer for the unrotated frame.
+
+**Known PDF resource limit.** The 100 MiB input cap and raster pixel limits
+bound file size and output dimensions. A small PDF can still use substantial
+memory or CPU time while Hayro decompresses or interprets its contents, even for
+a thumbnail. This also applies to PDF sources inside `.docscan` projects.
+Preserved export checks the copied content against the output budget after
+assembling each source group.
 
 Schema-v1 documents still load. Brightness uses schema-v2. Preserved PDF sources
 use schema-v3, with one ZIP entry per imported PDF and page-index references in
@@ -254,14 +263,15 @@ See the [README](../README.md) for certificate trust instructions. Never commit
 private signing material. macOS uses ad-hoc signing, not Developer ID or
 notarization.
 
-Development releases advance the `dev` tag only after all uploads succeed.
-Version tags never move. Rerunning a version workflow replaces that version's
-assets. Versions with a prerelease suffix do not become GitHub's latest release;
-stable versions do. Tag versions must match the package version in `Cargo.toml`.
+Development builds publish revision-specific `dev-<sha>` prereleases. GitHub
+Releases lists all builds. CI uploads and checks all four assets on a draft
+before publishing it. Reruns can replace draft assets and verify published
+assets. Version tags must match the package version in `Cargo.toml`. Stable
+versions are marked as GitHub's latest release.
 
 To release, update `Cargo.toml` and its package entry in `Cargo.lock`, then
-commit and sign the change. Read the package version from the release commit
-to create and push the matching signed tag:
+commit and sign the change. Read the package version from the release commit to
+create and push the matching signed tag:
 
 ```sh
 version=$(git show HEAD:Cargo.toml |

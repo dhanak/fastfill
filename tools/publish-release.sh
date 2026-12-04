@@ -4,12 +4,11 @@ set -euo pipefail
 
 : "${GITHUB_REF:?Set GITHUB_REF to the branch or version tag.}"
 : "${GITHUB_SHA:?Set GITHUB_SHA to the source revision.}"
-: "${GITHUB_REPOSITORY:?Set GITHUB_REPOSITORY to the repository.}"
 
 case "$GITHUB_REF" in
   refs/heads/master)
-    tag=dev
-    title="FastFill development build"
+    tag="dev-${GITHUB_SHA}"
+    title="FastFill development build ${GITHUB_SHA:0:12}"
     prerelease=true
     latest=false
     ;;
@@ -44,26 +43,35 @@ for archive in "${archives[@]}"; do
   }
 done
 
-if gh release view "$tag" >/dev/null 2>&1; then
-  gh release upload "$tag" "${archives[@]}" --clobber
-  if test "$tag" = dev; then
-    # Advance the development pointer only after every upload succeeds.
-    gh api --method PATCH \
-      "repos/${GITHUB_REPOSITORY}/git/refs/tags/dev" \
-      -f "sha=${GITHUB_SHA}" -F force=true >/dev/null
-    gh release edit dev --prerelease --latest=false \
-      --title "$title" --notes "Latest successful master build: ${GITHUB_SHA}."
-  else
-    gh release edit "$tag" --draft=false --title "$title" \
-      "--prerelease=$prerelease" "--latest=$latest"
-  fi
-else
-  flags=(--title "$title" "--prerelease=$prerelease" "--latest=$latest")
-  if test "$tag" = dev; then
+if ! draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+  flags=(--draft --title "$title" "--prerelease=$prerelease" "--latest=false")
+  if test "$GITHUB_REF" = refs/heads/master; then
     flags+=(--target "$GITHUB_SHA"
-      --notes "Latest successful master build: ${GITHUB_SHA}.")
+      --notes "Successful master build: ${GITHUB_SHA}.")
   else
     flags+=(--verify-tag --generate-notes)
   fi
-  gh release create "$tag" "${archives[@]}" "${flags[@]}"
+  gh release create "$tag" "${flags[@]}"
+  draft=true
+fi
+
+if test "$draft" = true; then
+  # Retries may replace staged assets. Published sets are immutable.
+  gh release upload "$tag" "${archives[@]}" --clobber
+elif test "$draft" != false; then
+  printf '::error::Could not determine whether %s is a draft.\n' "$tag" >&2
+  exit 1
+fi
+
+uploaded=$(gh release view "$tag" --json assets \
+  --jq '.assets[] | select(.size > 0) | .name')
+for archive in "${archives[@]}"; do
+  if ! grep -Fxq -- "$archive" <<< "$uploaded"; then
+    printf '::error::Release %s is missing %s.\n' "$tag" "$archive" >&2
+    exit 1
+  fi
+done
+
+if test "$draft" = true; then
+  gh release edit "$tag" --draft=false "--latest=$latest"
 fi
