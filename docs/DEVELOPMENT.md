@@ -249,7 +249,7 @@ The [FastFill workflow](../.github/workflows/build.yml) runs from the root.
 | Event                       | Publication                         | GitHub Pages      |
 | --------------------------- | ----------------------------------- | ----------------- |
 | Pull request / other branch | Checked Actions artifacts           | No                |
-| Successful `master` build   | Update the shared `dev` prerelease  | No                |
+| Successful `master` build   | Checked Actions artifacts           | No                |
 | Version tag `v…`            | Publish all four versioned archives | After publication |
 
 Windows/Linux native tests and all four platform packages gate publication.
@@ -266,11 +266,11 @@ See the [README](../README.md) for certificate trust instructions. Never commit
 private signing material. macOS uses ad-hoc signing, not Developer ID or
 notarization.
 
-Development builds publish revision-specific `dev-<sha>` prereleases. GitHub
-Releases lists all builds. CI uploads and checks all four assets on a draft
-before publishing it. Reruns can replace draft assets and verify published
-assets. Version tags must match the package version in `Cargo.toml`. Stable
-versions are marked as GitHub's latest release.
+To test a development build, download the packages under **Artifacts** on a
+successful `master` workflow run. They are retained for 14 days. Version tags
+must match the package version in `Cargo.toml`. CI uploads and checks all four
+assets on a draft before publishing it. Reruns can replace draft assets and
+verify published assets. Stable versions are marked as GitHub's latest release.
 
 To release, update `Cargo.toml` and its package entry in `Cargo.lock`, then
 commit and sign the change. Read the package version from the release commit to
@@ -296,10 +296,6 @@ recovery paths remain valid. Old host build output is deliberately untouched:
 move the previous application target directory to root `target/` only if that
 destination does not exist, and move any local mise overrides separately. Remove
 stale browser output when it is no longer needed.
-
-After verifying the replacement downloads, remove the retired development
-prerelease and obsolete portable assets from the shared `dev` release if
-desired. Historical version releases can stay available.
 
 Release automation and cache tests require no GitHub access:
 

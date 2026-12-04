@@ -1,7 +1,9 @@
 # 📄 FastFill
 
 [![Build status][build-badge]][build]
-[![Development downloads][download-badge]][downloads]
+[![Latest release][download-badge]][latest-release]
+[![Windows 10/11 x64][windows-badge]][windows]
+[![Linux x64][linux-badge]][linux] [![macOS universal][macos-badge]][macos]
 [![MIT license][license-badge]][license]
 
 FastFill scans, corrects, annotates and exports documents. It supports touch and
@@ -16,16 +18,16 @@ in a browser. Documents stay local unless you explicitly share them.
 
 No installer, compiler or managed runtime is needed.
 
-Choose a build from [GitHub Releases][releases], then download its archive. Each
-successful `master` build has a development prerelease labeled with its
-revision. Version tags provide fixed releases.
+Download the [latest FastFill release][latest-release] for your platform. To
+test a development build, download the artifacts from a successful `master` run
+in [GitHub Actions][build].
 
-| Platform                    | Archive                        | Run                            |
-| --------------------------- | ------------------------------ | ------------------------------ |
-| Windows 10/11 x64           | `FastFill-windows-x64.zip`     | `FastFill\FastFill.exe`        |
-| Linux x64                   | `FastFill-linux-x64.tar.gz`    | `FastFill/fastfill`            |
-| macOS Intel / Apple Silicon | `FastFill-macos-universal.zip` | `FastFill/FastFill.app`        |
-| Browser                     | `FastFill-web.tar.gz`          | Extract into an empty web root |
+| Platform                    | Download        | Run                            |
+| --------------------------- | --------------- | ------------------------------ |
+| Windows 10/11 x64           | [ZIP][windows]  | `FastFill\FastFill.exe`        |
+| Linux x64                   | [tar.gz][linux] | `FastFill/fastfill`            |
+| macOS Intel / Apple Silicon | [ZIP][macos]    | `FastFill/FastFill.app`        |
+| Browser                     | [tar.gz][web]   | Extract into an empty web root |
 
 Keep extracted files together. Linux needs a compatible glibc-based system, a
 graphical session and an XDG desktop portal for file dialogs. The macOS app is
@@ -98,14 +100,20 @@ their own notices; see [font licensing][fonts].
 [build]: https://github.com/dhanak/fastfill/actions/workflows/build.yml
 [build-badge]: https://github.com/dhanak/fastfill/actions/workflows/build.yml/badge.svg
 [development]: docs/DEVELOPMENT.md
-[download-badge]: https://img.shields.io/badge/download-development_build-5865F2
-[downloads]: https://github.com/dhanak/fastfill/releases
+[download-badge]: https://img.shields.io/badge/download-latest_release-5865F2
 [editor-shot]: docs/screenshots/workspace.png
 [fonts]: docs/FONTS.md
+[latest-release]: https://github.com/dhanak/fastfill/releases/latest
 [license]: LICENSE
 [license-badge]: https://img.shields.io/badge/license-MIT-green
+[linux]: https://github.com/dhanak/fastfill/releases/latest/download/FastFill-linux-x64.tar.gz
+[linux-badge]: https://img.shields.io/badge/Linux-x64-2DA44E
+[macos]: https://github.com/dhanak/fastfill/releases/latest/download/FastFill-macos-universal.zip
+[macos-badge]: https://img.shields.io/badge/macOS-universal-6E5494
 [manual]: docs/MANUAL.md
 [plan]: docs/PLAN.md
-[releases]: https://github.com/dhanak/fastfill/releases
 [sample]: docs/samples/fastfill-camera-sample-form.pdf
+[web]: https://github.com/dhanak/fastfill/releases/latest/download/FastFill-web.tar.gz
 [web-guide]: docs/WEB.md
+[windows]: https://github.com/dhanak/fastfill/releases/latest/download/FastFill-windows-x64.zip
+[windows-badge]: https://img.shields.io/badge/Windows_10%2F11-x64-0078D4

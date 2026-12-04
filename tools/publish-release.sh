@@ -2,37 +2,27 @@
 # Publish only checked archives; never move a version tag.
 set -euo pipefail
 
-: "${GITHUB_REF:?Set GITHUB_REF to the branch or version tag.}"
-: "${GITHUB_SHA:?Set GITHUB_SHA to the source revision.}"
+: "${GITHUB_REF:?Set GITHUB_REF to the version tag.}"
 
-case "$GITHUB_REF" in
-  refs/heads/master)
-    tag="dev-${GITHUB_SHA}"
-    title="FastFill development build ${GITHUB_SHA:0:12}"
-    prerelease=true
-    latest=false
-    ;;
-  refs/tags/v[0-9]*)
-    tag=${GITHUB_REF#refs/tags/}
-    version=$(awk -F '"' '/^version[[:space:]]*=/ {print $2; exit}' Cargo.toml)
-    if test "${tag#v}" != "$version"; then
-      printf '::error::Tag %s does not match Cargo version %s.\n' \
-        "$tag" "$version" >&2
-      exit 1
-    fi
-    title="FastFill $version"
-    prerelease=false
-    latest=true
-    if [[ "${version%%+*}" == *-* ]]; then
-      prerelease=true
-      latest=false
-    fi
-    ;;
-  *)
-    printf '::error::Only master and version tags publish releases.\n' >&2
-    exit 1
-    ;;
-esac
+if [[ "$GITHUB_REF" != refs/tags/v[0-9]* ]]; then
+  printf '::error::Only version tags publish releases.\n' >&2
+  exit 1
+fi
+
+tag=${GITHUB_REF#refs/tags/}
+version=$(awk -F '"' '/^version[[:space:]]*=/ {print $2; exit}' Cargo.toml)
+if test "${tag#v}" != "$version"; then
+  printf '::error::Tag %s does not match Cargo version %s.\n' \
+    "$tag" "$version" >&2
+  exit 1
+fi
+
+prerelease=false
+latest=true
+if [[ "${version%%+*}" == *-* ]]; then
+  prerelease=true
+  latest=false
+fi
 
 archives=(FastFill-windows-x64.zip FastFill-linux-x64.tar.gz
   FastFill-macos-universal.zip FastFill-web.tar.gz)
@@ -44,14 +34,8 @@ for archive in "${archives[@]}"; do
 done
 
 if ! draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
-  flags=(--draft --title "$title" "--prerelease=$prerelease" "--latest=false")
-  if test "$GITHUB_REF" = refs/heads/master; then
-    flags+=(--target "$GITHUB_SHA"
-      --notes "Successful master build: ${GITHUB_SHA}.")
-  else
-    flags+=(--verify-tag --generate-notes)
-  fi
-  gh release create "$tag" "${flags[@]}"
+  gh release create "$tag" --draft --title "FastFill $version" \
+    "--prerelease=$prerelease" --latest=false --verify-tag --generate-notes
   draft=true
 fi
 

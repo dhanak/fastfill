@@ -32,7 +32,7 @@ repository transition. Earlier implementation history remains in Git.
 - [x] Use FastFill naming for the crate, binaries, bundles, archives and UI.
 - [x] Make the root README standalone, including Windows certificate trust.
 - [x] Use one workflow and publication gate for all four platform archives.
-- [x] Publish development builds from master and releases from version tags.
+- [x] Keep development builds as Actions artifacts and publish version tags.
 - [x] Deploy GitHub Pages only after successful tagged publication.
 - [x] Run the full native suite, strict native/browser Clippy, formatting,
   browser-adapter/release/cache tests and workflow dependency checks.

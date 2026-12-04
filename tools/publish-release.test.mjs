@@ -137,6 +137,8 @@ test("Publication waits for all four tested packages", () => {
   assert.match(web, /sha256sum -c -/);
   const publish = workflow.split("\n  publish:\n")[1]
     ?.split(/\n  \w/)[0];
+  assert.match(publish, /startsWith\(github\.ref, 'refs\/tags\/v'\)/);
+  assert.doesNotMatch(publish, /refs\/heads\//);
   const needs = publish?.match(/needs: \[([^\]]+)\]/)?.[1]
     .split(",").map((job) => job.trim());
   assert.deepEqual(needs, [
@@ -198,7 +200,16 @@ const archives = {
   web: "FastFill-web.tar.gz",
 };
 
-function publish(mode, ref = "refs/heads/master", version = "1.2.3") {
+test("README links to each archive on the latest release", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const latest = "https://github.com/dhanak/fastfill/releases/latest";
+  assert.ok(readme.includes(`[latest-release]: ${latest}\n`));
+  for (const [platform, archive] of Object.entries(archives)) {
+    assert.ok(readme.includes(`[${platform}]: ${latest}/download/${archive}\n`));
+  }
+});
+
+function publish(mode, ref = "refs/tags/v1.2.3", version = "1.2.3") {
   const directory = mkdtempSync(join(tmpdir(), "fastfill-publish-test-"));
   try {
     const log = join(directory, "calls.txt");
@@ -253,7 +264,6 @@ esac
         TEST_LOG: log,
         TEST_MODE: mode,
         GITHUB_REF: ref,
-        GITHUB_SHA: "0123456789abcdef",
       },
     });
     const lines = filename => existsSync(filename)
@@ -268,25 +278,22 @@ esac
 }
 
 for (const mode of [
-  "new", "draft", "partial-upload", "published", "published-missing",
   "missing-windows", "empty-windows", "missing-linux", "empty-linux",
   "missing-macos", "empty-macos", "missing-web", "empty-web",
 ]) {
-  test(`Publish development release: ${mode}`, () => {
+  test(`Reject version release with an invalid package: ${mode}`, () => {
     const result = publish(mode);
-    if (mode.startsWith("missing-") || mode.startsWith("empty-")) {
-      assert.equal(result.status, 1, result.stderr);
-      assert.match(result.stderr, /Missing or empty archive/);
-      assert.deepEqual(result.calls, [],
-        "Never call GitHub without all four nonempty archives");
-      return;
-    }
-    checkPublication(result, "dev-0123456789abcdef", mode, true);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Missing or empty archive/);
+    assert.deepEqual(result.calls, [],
+      "Never call GitHub without all four nonempty archives");
   });
 }
 
 for (const version of ["1.2.3", "1.2.3-alpha.1", "1.2.3+build-alpha"]) {
-  for (const mode of ["new", "draft", "published", "partial-upload"]) {
+  for (const mode of [
+    "new", "draft", "published", "partial-upload", "published-missing",
+  ]) {
     test(`Publish version v${version}: ${mode}`, () => {
       const result = publish(mode, `refs/tags/v${version}`, version);
       const prerelease = version.split("+", 1)[0].includes("-");
@@ -305,8 +312,7 @@ function checkPublication(result, tag, mode, prerelease) {
     const create = calls.shift();
     assert.ok(create.startsWith(`release create ${tag} --draft --title `));
     assert.ok(create.includes(`--prerelease=${prerelease} --latest=false`));
-    assert.match(create, tag.startsWith("dev-")
-      ? /--target 0123456789abcdef/ : /--verify-tag --generate-notes/);
+    assert.match(create, /--verify-tag --generate-notes/);
   }
   if (!mode.startsWith("published")) {
     assert.equal(calls.shift(), `release upload ${tag} ${assets.join(" ")} --clobber`);
@@ -329,6 +335,7 @@ function checkPublication(result, tag, mode, prerelease) {
 for (const [ref, version] of [
   ["refs/tags/v1.2.4", "1.2.3"],
   ["refs/tags/v1.2.3", ""],
+  ["refs/heads/master", "1.2.3"],
   ["refs/heads/feature", "1.2.3"],
   ["", "1.2.3"],
 ]) {

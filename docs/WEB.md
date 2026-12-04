@@ -25,8 +25,8 @@ No rewrite or application server is needed for the editor's main page.
 ## GitHub Pages
 
 The workflow deploys the tested browser archive only after a version tag's
-release has been published. Master builds update the development downloads,
-without deploying Pages. The `github-pages` environment must allow `v*` tags. If
+release has been published. Master builds provide browser archives as Actions
+artifacts. The `github-pages` environment must allow `v*` tags. If
 `dev.vidga.hu` is the account's Pages domain, the project site is at
 `https://dev.vidga.hu/fastfill/`. Keep the repository's custom-domain setting
 empty so the account domain applies to the project site.

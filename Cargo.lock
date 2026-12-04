@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "fastfill"
-version = "1.0.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "atomicwrites",
  "hayro",
